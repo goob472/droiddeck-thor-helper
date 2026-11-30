@@ -71,6 +71,11 @@ class MainActivity : AppCompatActivity() {
         requestAccess()
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshRam()
+    }
+
     // ---------- UI construction ----------
 
     private fun card(vararg children: View, padV: Int = 12): MaterialCardView {
@@ -134,6 +139,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(px(10), px(6), px(10), px(24))
             addView(topBar)
+            addView(ramCard())
             games.forEach { addView(gameCard(it)) }
             addView(card(logTitle, logText))
         }
@@ -199,6 +205,148 @@ class MainActivity : AppCompatActivity() {
         }
         rows += Row(g, art, letter, status, buttons)
         return card(rowLayout, padV = 10)
+    }
+
+    // ---------- RAM fix (root) ----------
+
+    private lateinit var ramStatus: TextView
+
+    private fun ramCard(): View {
+        val title = body("RAM fix: stop loading-screen kills (root)", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
+        ramStatus = body("Status: checking…", 12.5f).apply { alpha = 0.85f }
+        val details = body("What it does ›", 12.5f).apply { setTextColor(Color.parseColor("#4FC3F7")); setPadding(0, px(4), 0, 0) }
+        val middle = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(4), 0, px(8), 0)
+            addView(title); addView(ramStatus); addView(details)
+            isClickable = true
+            setOnClickListener { showRamInfo() }
+        }
+        val start = MaterialButton(this).apply { text = "Start RAM fix"; withIcon(R.drawable.ic_launch); setOnClickListener { onRamStart() } }
+        val stop = outlined("Stop RAM fix").apply { withIcon(R.drawable.ic_undo); setOnClickListener { onRamStop() } }
+        val logBtn = outlined("View log").apply { withIcon(R.drawable.ic_info); setOnClickListener { showRamLog() } }
+        val btnW = px((resources.configuration.screenWidthDp * 0.36f).toInt().coerceIn(128, 190))
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            listOf(start, stop, logBtn).forEach { addView(it, LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(middle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(right)
+        }
+        return card(row, padV = 10)
+    }
+
+    /** One line for the card: running or not, and how fresh the log copy is. */
+    private fun ramLine(st: RamFix.Status): String {
+        val age = st.updated?.let { System.currentTimeMillis() / 1000 - it }
+        val drops = st.log?.lines()?.count { it.contains(" drop(") } ?: 0
+        return when {
+            st.running == true && age != null && age < 90 -> "Running ✓ · log updated ${age}s ago · $drops cache drop(s)"
+            st.running == true && age != null -> "Not running now (last seen ${age / 60} min ago; stops at reboot). Tap Start RAM fix."
+            st.running == false -> "Stopped. Tap Start RAM fix."
+            st.log != null -> "Log found ($drops cache drop(s)); running state unknown. Tap View log."
+            else -> "Not started. Needs root: Magisk, or the Thor's Run Script (as Root)."
+        }
+    }
+
+    private fun refreshRam() {
+        if (!::ramStatus.isInitialized) return
+        thread {
+            val st = RamFix.status(this, allowSu = false)
+            main.post { ramStatus.text = ramLine(st) }
+        }
+    }
+
+    private fun showRamInfo() {
+        AlertDialog.Builder(this).setTitle("RAM fix")
+            .setMessage(
+                "On the AYN Thor, DroidDeck can be killed by Android's memory guard (lmkd) on loading screens even with " +
+                    "RAM free: the GPU asks for memory faster than Android can clear its file cache, and Qualcomm keeps " +
+                    "2–3 GB of RAM switched off until pressure has already started (DroidDeck issue #3324).\n\n" +
+                    "This runs that issue's script (AYNRAMSCRIPT v7.2, MIT licence) as root while DroidDeck is open:\n" +
+                    "• it drops clean file cache before it piles up (only when it would free something)\n" +
+                    "• it switches the parked RAM on when DroidDeck starts\n\n" +
+                    "It changes no settings and writes only its log. A reboot stops it and undoes everything, so start it " +
+                    "again after each reboot. Tested by its author for 1 h 48 min of play on a 16 GB Thor with no kill."
+            )
+            .setPositiveButton("OK", null).show()
+    }
+
+    private fun onRamStart() {
+        thread {
+            val scripts = RamFix.scripts(this)
+            if (RamFix.suInstalled() && RamFix.hasRoot()) {
+                val ok = RamFix.startWithSu(scripts)
+                log(if (ok) "RAM fix started as root (su). The log shows up within 10 seconds." else "RAM fix: su refused or failed.")
+                main.postDelayed({ refreshRam() }, 12000)
+                return@thread
+            }
+            val name = runCatching {
+                RamFix.saveToDownloads(this, RamFix.STOP_FILE, RamFix.stopLines)
+                RamFix.saveToDownloads(this, RamFix.START_FILE, RamFix.startLines(scripts))
+            }.getOrElse { log("RAM fix: could not write to Downloads: ${it.message}"); return@thread }
+            log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
+            main.post {
+                AlertDialog.Builder(this).setTitle("Start it with the Thor's Run Script")
+                    .setMessage(
+                        "No Magisk root here, so use the Thor's own root runner:\n\n" +
+                            "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
+                            "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
+                            "3. Come back here: the card says Running within about 15 seconds. View log shows what it does.\n\n" +
+                            "Do this again after every reboot."
+                    )
+                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    .setNegativeButton("Later", null).show()
+            }
+        }
+    }
+
+    private fun onRamStop() {
+        thread {
+            if (RamFix.suInstalled() && RamFix.hasRoot()) {
+                log(if (RamFix.stopWithSu()) "RAM fix: stopping (within 30 seconds)." else "RAM fix: su refused or failed.")
+                main.postDelayed({ refreshRam() }, 35000)
+                return@thread
+            }
+            val name = runCatching { RamFix.saveToDownloads(this, RamFix.STOP_FILE, RamFix.stopLines) }
+                .getOrElse { log("RAM fix: could not write to Downloads: ${it.message}"); return@thread }
+            main.post {
+                AlertDialog.Builder(this).setTitle("Stop the RAM fix")
+                    .setMessage("In Settings > Handheld Settings > Run Script (as Root), pick ${RamFix.DOWNLOAD_DIR}/$name. " +
+                        "It stops within 30 seconds. A reboot also stops it.")
+                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    .setNegativeButton("Close", null).show()
+            }
+        }
+    }
+
+    private fun showRamLog() {
+        val text = body("Reading…", 11.5f).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(px(18), px(8), px(18), px(8)) }
+        val scroll = ScrollView(this).apply { addView(text) }
+        fun load() = thread {
+            val st = RamFix.status(this, allowSu = RamFix.suInstalled())
+            val tail = st.log?.lines()?.filter { it.isNotBlank() }?.takeLast(80)?.joinToString("\n")
+            val out = buildString {
+                append(ramLine(st)).append("\n\n").append(RamFix.summary(st.log))
+                append("\n\nLINES: start = script began · hb = check once a minute (free RAM, file cache, memory stall) · " +
+                    "drop(…) = cache cleared and how much it freed · onlined = parked RAM switched on")
+                append("\n\nLAST ${tail?.lines()?.size ?: 0} LINES" + (if (st.source.isNotEmpty()) " (${st.source})" else "") + "\n")
+                append(tail ?: "Nothing yet. After starting, the log appears within about 15 seconds.")
+                append("\n\nAlso in ${RamFix.DOWNLOAD_DIR}/ramfix_log.txt (any file manager) and ${RamFix.LOG} (adb).")
+            }
+            main.post { text.text = out; scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+        }
+        val dlg = AlertDialog.Builder(this).setTitle("RAM fix log").setView(scroll)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Refresh", null)
+            .show()
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { text.text = "Reading…"; load(); refreshRam() }
+        dlg.setOnDismissListener { refreshRam() }
+        load()
+        refreshRam()
     }
 
     private fun colorFor(id: String): Int {
