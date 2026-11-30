@@ -132,6 +132,25 @@ Forge engine, 32-bit Direct3D 9 through DXVK.
 * Resets `game.cfg` in the game folder once, in case it holds a wrong button map (revert restores it). Saves are
   not touched. **Details** shows the current `game.cfg` and the layout Steam has selected.
 
+## RAM fix (root): loading-screen kills on the AYN Thor
+
+On the Thor, Android's memory guard (lmkd) can kill DroidDeck on a loading screen while RAM still shows as
+free. The GPU asks for memory faster than Android can clear its file cache, and Qualcomm keeps 2–3 GB of RAM
+switched off until pressure has already started. See
+[DroidDeck #3324](https://github.com/Droid-Deck/DroidDeck/issues/3324).
+
+The **RAM fix** card runs that issue's script (AYNRAMSCRIPT v7.2, MIT, unchanged in
+`app/src/main/assets/ramfix/`) as root while DroidDeck is open. It drops clean file cache before it piles up
+and switches the parked RAM on when DroidDeck starts. A reboot stops it.
+
+* **With Magisk `su`:** Start and Stop run it directly.
+* **Without:** the app writes `Download/DDThorHelper/ddh_ramfix_start.sh` (and `_stop.sh`). Run it from
+  **Settings > Handheld Settings > Run Script (as Root)**. That runner sends one line at a time, so the script
+  is a list of short commands that rebuild the two files in `/data/local/tmp` from base64 pieces.
+* **Log:** `ddh_ramfix.sh` copies the script's log every 10 s into the app's own folder and
+  `Download/DDThorHelper/ramfix_log.txt`. The card shows whether it is running, and **View log** shows the
+  latest lines.
+
 ## Install and update with Obtainium
 
 In Obtainium, tap **Add app** and enter:
