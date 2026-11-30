@@ -210,6 +210,9 @@ class MainActivity : AppCompatActivity() {
     // ---------- RAM fix (root) ----------
 
     private lateinit var ramStatus: TextView
+    private lateinit var ramBoot: MaterialButton
+    /** Start at boot as the root script last reported it; null until it has run. */
+    private var ramBootOn: Boolean? = null
 
     private fun ramCard(): View {
         val title = body("RAM fix: stop loading-screen kills (root)", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
@@ -225,10 +228,11 @@ class MainActivity : AppCompatActivity() {
         val start = MaterialButton(this).apply { text = "Start RAM fix"; withIcon(R.drawable.ic_launch); setOnClickListener { onRamStart() } }
         val stop = outlined("Stop RAM fix").apply { withIcon(R.drawable.ic_undo); setOnClickListener { onRamStop() } }
         val logBtn = outlined("View log").apply { withIcon(R.drawable.ic_info); setOnClickListener { showRamLog() } }
+        ramBoot = outlined("Start at boot").apply { withIcon(R.drawable.ic_refresh); setOnClickListener { onRamBoot() } }
         val btnW = px((resources.configuration.screenWidthDp * 0.36f).toInt().coerceIn(128, 190))
         val right = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            listOf(start, stop, logBtn).forEach { addView(it, LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+            listOf(start, stop, ramBoot, logBtn).forEach { addView(it, LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -243,10 +247,11 @@ class MainActivity : AppCompatActivity() {
     private fun ramLine(st: RamFix.Status): String {
         val age = st.updated?.let { System.currentTimeMillis() / 1000 - it }
         val drops = st.log?.lines()?.count { it.contains(" drop(") } ?: 0
+        val boot = when (st.boot) { true -> " · starts at boot"; false -> " · not at boot"; null -> "" }
         return when {
-            st.running == true && age != null && age < 90 -> "Running ✓ · log updated ${age}s ago · $drops cache drop(s)"
-            st.running == true && age != null -> "Not running now (last seen ${age / 60} min ago; stops at reboot). Tap Start RAM fix."
-            st.running == false -> "Stopped. Tap Start RAM fix."
+            st.running == true && age != null && age < 90 -> "Running ✓ · log updated ${age}s ago · $drops cache drop(s)$boot"
+            st.running == true && age != null -> "Not running now (last seen ${age / 60} min ago)$boot. Tap Start RAM fix."
+            st.running == false -> "Stopped$boot. Tap Start RAM fix."
             st.log != null -> "Log found ($drops cache drop(s)); running state unknown. Tap View log."
             else -> "Not started. Needs root: Magisk, or the Thor's Run Script (as Root)."
         }
@@ -256,7 +261,11 @@ class MainActivity : AppCompatActivity() {
         if (!::ramStatus.isInitialized) return
         thread {
             val st = RamFix.status(this, allowSu = false)
-            main.post { ramStatus.text = ramLine(st) }
+            main.post {
+                ramStatus.text = ramLine(st)
+                ramBootOn = st.boot
+                ramBoot.text = if (st.boot == true) "Don't start at boot" else "Start at boot"
+            }
         }
     }
 
@@ -269,8 +278,8 @@ class MainActivity : AppCompatActivity() {
                     "This runs that issue's script (AYNRAMSCRIPT v7.2, MIT licence) as root while DroidDeck is open:\n" +
                     "• it drops clean file cache before it piles up (only when it would free something)\n" +
                     "• it switches the parked RAM on when DroidDeck starts\n\n" +
-                    "It changes no settings and writes only its log. A reboot stops it and undoes everything, so start it " +
-                    "again after each reboot. Tested by its author for 1 h 48 min of play on a 16 GB Thor with no kill."
+                    "It changes no settings and writes only its log. A reboot stops it and undoes everything, unless " +
+                    "Start at boot is on: that adds one line to /data/boot_start.sh, which the Thor runs as root at boot. Tested by its author for 1 h 48 min of play on a 16 GB Thor with no kill."
             )
             .setPositiveButton("OK", null).show()
     }
@@ -296,7 +305,46 @@ class MainActivity : AppCompatActivity() {
                             "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
                             "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
                             "3. Come back here: the card says Running within about 15 seconds. View log shows what it does.\n\n" +
-                            "Do this again after every reboot."
+                            "Do this again after every reboot, or tap Start at boot so it starts by itself."
+                    )
+                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    .setNegativeButton("Later", null).show()
+            }
+        }
+    }
+
+    /** Adds the fix to /data/boot_start.sh (and starts it now), or takes it out again. */
+    private fun onRamBoot() {
+        val on = ramBootOn != true
+        thread {
+            val scripts = RamFix.scripts(this)
+            if (RamFix.suInstalled() && RamFix.hasRoot()) {
+                val ok = if (on) RamFix.startWithSu(scripts) && RamFix.bootWithSu(true) else RamFix.bootWithSu(false)
+                log(
+                    when {
+                        !ok -> "RAM fix: su refused or failed."
+                        on -> "RAM fix: started, and starts at every boot from now on."
+                        else -> "RAM fix: no longer starts at boot (it keeps running until it is stopped or the device reboots)."
+                    }
+                )
+                main.postDelayed({ refreshRam() }, 12000)
+                return@thread
+            }
+            val name = runCatching {
+                if (on) RamFix.saveToDownloads(this, RamFix.BOOT_ON_FILE, RamFix.startLines(scripts, boot = true))
+                else RamFix.saveToDownloads(this, RamFix.BOOT_OFF_FILE, RamFix.bootOffLines)
+            }.getOrElse { log("RAM fix: could not write to Downloads: ${it.message}"); return@thread }
+            log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
+            main.post {
+                AlertDialog.Builder(this).setTitle(if (on) "Start the RAM fix at every boot" else "Stop starting it at boot")
+                    .setMessage(
+                        "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
+                            "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n\n" +
+                            if (on) "This starts the fix now and adds one line to ${RamFix.BOOT}, the script the Thor runs as root " +
+                                "at boot, so it starts by itself after every reboot. Anything else in that file is kept. " +
+                                "The card shows \"starts at boot\" within about 15 seconds."
+                            else "This removes this app's line from ${RamFix.BOOT} and leaves the rest of the file alone. " +
+                                "The fix keeps running until you stop it or reboot. The card updates the next time the fix runs."
                     )
                     .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
                     .setNegativeButton("Later", null).show()
@@ -316,7 +364,8 @@ class MainActivity : AppCompatActivity() {
             main.post {
                 AlertDialog.Builder(this).setTitle("Stop the RAM fix")
                     .setMessage("In Settings > Handheld Settings > Run Script (as Root), pick ${RamFix.DOWNLOAD_DIR}/$name. " +
-                        "It stops within 30 seconds. A reboot also stops it.")
+                        "It stops within 30 seconds." + if (ramBootOn == true) " Start at boot is on, so it starts again " +
+                        "after the next reboot; tap Don't start at boot to change that." else " A reboot also stops it.")
                     .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
                     .setNegativeButton("Close", null).show()
             }

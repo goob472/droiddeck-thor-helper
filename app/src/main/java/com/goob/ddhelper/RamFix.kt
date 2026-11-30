@@ -26,6 +26,12 @@ object RamFix {
     const val STOP = "$TMP/dropcache_stop"
     const val START_FILE = "ddh_ramfix_start.sh"
     const val STOP_FILE = "ddh_ramfix_stop.sh"
+    const val BOOT_ON_FILE = "ddh_ramfix_boot_on.sh"
+    const val BOOT_OFF_FILE = "ddh_ramfix_boot_off.sh"
+    /** AYN's pservice runs `sh /data/boot_start.sh &` as root at every boot. */
+    const val BOOT = "/data/boot_start.sh"
+    /** The line this app adds to it; the leading newline keeps it off a last line with no newline. */
+    const val BOOT_LINE = "sh $WRAPPER > /dev/null 2>&1 &"
     const val DOWNLOAD_DIR = "Download/DDThorHelper"
     private const val PIECE = 76
 
@@ -39,8 +45,11 @@ object RamFix {
     private fun hash(s: Scripts) = MessageDigest.getInstance("SHA-256")
         .digest((s.body + "\u0000" + s.wrapper).toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
 
-    /** Lines for AYN's Run Script: each one a complete, short command. */
-    fun startLines(s: Scripts): List<String> {
+    /**
+     * Lines for AYN's Run Script: each one a complete, short command. With [boot], the start line is
+     * also added to /data/boot_start.sh, once, keeping whatever else that file runs.
+     */
+    fun startLines(s: Scripts, boot: Boolean = false): List<String> {
         val dir = "$TMP/ddh/${hash(s)}"
         val out = arrayListOf("mkdir -p $dir")
         fun pieces(prefix: String, text: String) =
@@ -49,13 +58,18 @@ object RamFix {
             }
         pieces("b", s.body)
         pieces("w", s.wrapper)
+        if (boot) pieces("x", "\n$BOOT_LINE\n")
         out += "cat $dir/b* | base64 -d > $BODY"
         out += "cat $dir/w* | base64 -d > $WRAPPER"
+        if (boot) out += "grep -q ddh_ramfix.sh $BOOT || cat $dir/x* | base64 -d >> $BOOT"
         out += "sh $WRAPPER > /dev/null 2>&1 &"
         return out
     }
 
     val stopLines = listOf("touch $STOP")
+
+    /** Takes this app's line out of /data/boot_start.sh and leaves the rest of it alone. */
+    val bootOffLines = listOf("sed -i /ddh_ramfix.sh/d $BOOT")
 
     // ---------- root through su ----------
 
@@ -83,6 +97,10 @@ object RamFix {
 
     fun stopWithSu() = su("touch $STOP") != null
 
+    fun bootWithSu(on: Boolean): Boolean = if (on) {
+        su("grep -q ddh_ramfix.sh $BOOT 2>/dev/null || cat >> $BOOT", "\n$BOOT_LINE\n") != null
+    } else su("sed -i /ddh_ramfix.sh/d $BOOT 2>/dev/null; true") != null
+
     // ---------- scripts for AYN's Run Script ----------
 
     /** Writes [name] into Download/DDThorHelper and returns the name it got there. */
@@ -106,7 +124,8 @@ object RamFix {
 
     // ---------- status and log ----------
 
-    data class Status(val running: Boolean?, val updated: Long?, val detail: String, val log: String?, val source: String)
+    /** [boot]: whether /data/boot_start.sh starts the fix, as the root script last saw it (null = unknown). */
+    data class Status(val running: Boolean?, val updated: Long?, val detail: String, val log: String?, val source: String, val boot: Boolean? = null)
 
     /** Reads the copies the root script keeps in this app's folder, else the original log. */
     fun status(ctx: Context, allowSu: Boolean): Status {
@@ -115,7 +134,8 @@ object RamFix {
         val log = runCatching { File(dir, "log.txt").readText() }.getOrNull()
         if (state != null) {
             val f = state.split('|')
-            return Status(f[0].startsWith("running"), f.getOrNull(1)?.toLongOrNull(), f[0], log, "copied from $LOG")
+            val boot = f.firstOrNull { it.startsWith("boot=") }?.removePrefix("boot=")?.let { it == "1" }
+            return Status(f[0].startsWith("running"), f.getOrNull(1)?.toLongOrNull(), f[0], log, "copied from $LOG", boot)
         }
         runCatching { File(LOG).readText() }.getOrNull()?.let { return Status(null, null, "log readable, state unknown", it, LOG) }
         if (allowSu) su("tail -c 65536 $LOG")?.let { return Status(null, null, "log read through su", it, LOG) }

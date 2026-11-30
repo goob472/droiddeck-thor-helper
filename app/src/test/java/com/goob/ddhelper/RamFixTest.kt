@@ -33,6 +33,18 @@ class RamFixTest {
         assertEquals(scripts.wrapper, rebuild("w"))
     }
 
+    @Test fun bootLinesAddOneLineAndCanTakeItOut() {
+        val lines = RamFix.startLines(scripts, boot = true)
+        assertTrue(lines.all { it.length <= 120 && '\'' !in it && '"' !in it })
+        assertEquals(RamFix.startLines(scripts).last(), lines.last())
+        val add = lines.single { it.startsWith("grep -q ddh_ramfix.sh /data/boot_start.sh || ") }
+        assertTrue(add.endsWith(">> /data/boot_start.sh"))
+        val x = lines.filter { Regex("/x\\d{3}$").containsMatchIn(it) }.joinToString("") { it.removePrefix("echo ").substringBefore(" >") }
+        assertEquals("\n${RamFix.BOOT_LINE}\n", String(Base64.getDecoder().decode(x)))
+        assertEquals(listOf("sed -i /ddh_ramfix.sh/d /data/boot_start.sh"), RamFix.bootOffLines)
+        assertTrue(RamFix.startLines(scripts).none { it.contains("boot_start") })
+    }
+
     @Test fun summaryReadsTheScriptsOwnLines() {
         val log = "11-30 10:00:01 start v7.2 uid=0 pid=5\n" +
             "11-30 10:00:04 DroidDeck started (pid 9): onlined 16 blocks as Movable, offline now 0\n" +

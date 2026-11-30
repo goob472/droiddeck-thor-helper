@@ -147,6 +147,9 @@ and switches the parked RAM on when DroidDeck starts. A reboot stops it.
 * **Without:** the app writes `Download/DDThorHelper/ddh_ramfix_start.sh` (and `_stop.sh`). Run it from
   **Settings > Handheld Settings > Run Script (as Root)**. That runner sends one line at a time, so the script
   is a list of short commands that rebuild the two files in `/data/local/tmp` from base64 pieces.
+* **Start at boot:** adds one line, `sh /data/local/tmp/ddh_ramfix.sh > /dev/null 2>&1 &`, to `/data/boot_start.sh`, which
+  AYN's root service runs at every boot. It's added only once, and anything else in that file is kept. **Don't start at boot**
+  removes only that line (`sed -i /ddh_ramfix.sh/d`).
 * **Log:** `ddh_ramfix.sh` copies the script's log every 10 s into the app's own folder and
   `Download/DDThorHelper/ramfix_log.txt`. The card shows whether it is running, and **View log** shows the
   latest lines.
