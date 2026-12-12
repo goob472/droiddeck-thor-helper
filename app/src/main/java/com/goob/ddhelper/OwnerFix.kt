@@ -19,7 +19,6 @@ object OwnerFix {
     data class Target(val pkg: String, val name: String, val family: String = pkg, val label: String = "")
 
     val DROIDBRIDGE = Target("ca.dnamobile.droidbridgelauncher", "DroidBridge Launcher", "ca.dnamobile.droidbridge", "DroidBridge Launcher")
-    val ZALITH = Target("com.movtery.zalithlauncher.v2", "Zalith Launcher", "com.movtery.zalithlauncher", "Zalith")
 
     /**
      * The installed copy of [base], or null. Besides the store package name this accepts the developer's other
@@ -99,33 +98,65 @@ object OwnerFix {
         return out
     }
 
-    // ---------- NeoForge loader copy (Zalith to DroidBridge) ----------
+    // ---------- NeoForge repair: run the official installer as root with the launcher's Java ----------
 
-    const val COPY_SCRIPT = "${RamFix.TMP}/tfx_copyloader.sh"
-    const val COPY_ARGS = "${RamFix.TMP}/tfx_cl.args"
-    const val COPY_RUN_FILE = "tfx_copy_neoforge.sh"
+    const val NF_SCRIPT = "${RamFix.TMP}/tfx_neoforge.sh"
+    const val NF_ARGS = "${RamFix.TMP}/tfx_nf.args"
+    const val NF_RUN_FILE = "tfx_repair_neoforge.sh"
+    const val NF_DEFAULT = "21.1.268"
+    private const val NF_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 
-    fun copyScript(ctx: Context) = ctx.assets.open("launcherfix/tfx_copyloader.sh").bufferedReader().readText()
-    fun copyReportName(dst: Target) = "loader_copy_${dst.pkg}.txt"
+    fun nfScript(ctx: Context) = ctx.assets.open("launcherfix/tfx_neoforge.sh").bufferedReader().readText()
+    fun nfReportName(t: Target) = "neoforge_repair_${t.pkg}.txt"
+    fun validVersion(v: String) = Regex("""\d+\.\d+\.\d+(\.\d+)?(-beta)?""").matches(v)
+    fun installerName(v: String) = "neoforge-$v-installer.jar"
+    fun installerUrl(v: String) = "$NF_MAVEN/$v/${installerName(v)}"
 
-    /** Zalith's package, DroidBridge's, then DroidBridge's user id and ThorFixer's when Android knows them. */
-    fun copyArgs(ctx: Context, from: Target, to: Target): List<String> {
-        val uid = runCatching { ctx.packageManager.getApplicationInfo(to.pkg, 0).uid }.getOrNull()
-        return listOfNotNull(from.pkg, to.pkg, uid?.toString(), uid?.let { ctx.applicationInfo.uid.toString() })
+    /**
+     * Downloads NeoForge's installer from its official maven into files/launcherfix, checked against the
+     * maven's own SHA-256. Returns null when it's there, or what went wrong.
+     */
+    fun downloadInstaller(ctx: Context, v: String): String? {
+        if (!validVersion(v)) return "\"$v\" isn't a NeoForge version like $NF_DEFAULT."
+        val dir = File(ctx.filesDir, "launcherfix").apply { mkdirs(); setExecutable(true, false); setReadable(true, false) }
+        val out = File(dir, installerName(v))
+        return try {
+            fun get(url: String): ByteArray? {
+                val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 15000; c.readTimeout = 60000; c.setRequestProperty("User-Agent", "ThorFixer")
+                return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { c.disconnect() }
+            }
+            val want = get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
+                ?: return "NeoForge $v wasn't found on maven.neoforged.net. Check the version number."
+            if (out.isFile && ModDownload.sha256(out.readBytes()) == want) return null
+            val bytes = get(installerUrl(v)) ?: return "Couldn't download the NeoForge $v installer."
+            if (ModDownload.sha256(bytes) != want) return "The NeoForge $v installer download didn't match its checksum."
+            File(dir, out.name + ".part").apply { writeBytes(bytes); renameTo(out) }
+            out.setReadable(true, false)
+            null
+        } catch (e: Exception) {
+            "Couldn't download the NeoForge $v installer: ${e.message}"
+        }
+    }
+
+    /** NeoForge version, the launcher's package, then its user id and ThorFixer's when Android knows them. */
+    fun nfArgs(ctx: Context, v: String, t: Target): List<String> {
+        val uid = runCatching { ctx.packageManager.getApplicationInfo(t.pkg, 0).uid }.getOrNull()
+        return listOfNotNull(v, t.pkg, uid?.toString(), uid?.let { ctx.applicationInfo.uid.toString() })
     }
 
     /** Run Script lines: both scripts and the arguments as a small file, so every line stays short. */
-    fun copyLines(owner: String, copy: String, args: List<String>): List<String> {
-        val names = listOf("ZP", "DP", "DU", "ME")
+    fun nfLines(owner: String, repair: String, args: List<String>): List<String> {
+        val names = listOf("NV", "DP", "DU", "ME")
         val argFile = args.mapIndexed { i, v -> "${names[i]}=$v" }.joinToString("\n", postfix = "\n")
-        return bundle(listOf(SCRIPT to owner, COPY_SCRIPT to copy, COPY_ARGS to argFile), "sh $COPY_SCRIPT > /dev/null 2>&1 &")
+        return bundle(listOf(SCRIPT to owner, NF_SCRIPT to repair, NF_ARGS to argFile), "sh $NF_SCRIPT > /dev/null 2>&1 &")
     }
 
-    /** Runs the copy through su and returns its report, or null if su is missing or refused. */
-    fun runCopyWithSu(owner: String, copy: String, args: List<String>): String? {
+    /** Runs the repair through su and returns its report, or null if su is missing or refused. */
+    fun runRepairWithSu(owner: String, repair: String, args: List<String>): String? {
         RamFix.su("cat > $SCRIPT", owner) ?: return null
-        RamFix.su("cat > $COPY_SCRIPT", copy) ?: return null
-        return RamFix.su("sh $COPY_SCRIPT ${args.joinToString(" ")}", timeoutS = 600)
+        RamFix.su("cat > $NF_SCRIPT", repair) ?: return null
+        return RamFix.su("sh $NF_SCRIPT ${args.joinToString(" ")}", timeoutS = 2000)
     }
 
     /** A report the root scripts left in this app's folder, or null. */

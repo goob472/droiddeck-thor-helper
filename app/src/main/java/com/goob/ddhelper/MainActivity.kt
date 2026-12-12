@@ -24,6 +24,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -769,77 +770,95 @@ class MainActivity : AppCompatActivity() {
         refreshOwner()
     }
 
-    // ---------- NeoForge loader copy, Zalith to DroidBridge (root) ----------
+    // ---------- NeoForge repair for DroidBridge (root) ----------
 
     private lateinit var loaderStatus: TextView
-    private val zalith get() = OwnerFix.findInstalled(this, OwnerFix.ZALITH)
+    private val prefs get() = getSharedPreferences("thorfixer", MODE_PRIVATE)
+    private var nfVersion: String
+        get() = prefs.getString("nf_version", null) ?: OwnerFix.NF_DEFAULT
+        set(v) = prefs.edit().putString("nf_version", v).apply()
 
     private fun loaderRow(): View {
         loaderStatus = support("Checking…")
-        return listRow("loader", leadIcon(R.drawable.ic_content_copy), "NeoForge loader from Zalith", loaderStatus, chevron()) { select("loader") }
+        return listRow("loader", leadIcon(R.drawable.ic_build), "Repair NeoForge install", loaderStatus, chevron()) { select("loader") }
     }
 
-    private fun loaderLine(): String {
-        if (zalith == null) return "Zalith Launcher not detected"
-        return OwnerFix.summary(OwnerFix.readReport(this, OwnerFix.copyReportName(ownerTarget)))
-    }
+    private fun loaderLine() = OwnerFix.summary(OwnerFix.readReport(this, OwnerFix.nfReportName(ownerTarget)))
 
     private fun loaderDetail(box: LinearLayout) {
-        ownerInstalled()
-        val z = zalith
-        val d = ownerTarget
-        val both = z != null && ownerFound != null
-        val line = loaderLine() + "\nFrom ${(z ?: OwnerFix.ZALITH).pkg}\nTo ${d.pkg}"
-        detailTitle(box, "NeoForge loader from Zalith", if (both) "Both launchers found" else "Launcher not detected",
-            if (both) Tone.GOOD else Tone.NEUTRAL, line)
+        val installed = ownerInstalled()
+        val t = ownerTarget
+        detailTitle(box, "Repair NeoForge install", if (installed) "Installed" else "Not detected",
+            if (installed) Tone.GOOD else Tone.NEUTRAL, loaderLine() + "\nNeoForge $nfVersion · ${t.pkg}")
         detailButtons(
             box,
-            filled("Copy loader files", R.drawable.ic_content_copy, "loader:copy") { onLoaderCopy() },
+            filled("Repair NeoForge", R.drawable.ic_build, "loader:run") { askNeoForgeVersion() },
             outlined("View result", R.drawable.ic_article, "loader:result") { showLoaderReport() },
         )
         detailSection(
             box, "What it does",
-            "When DroidBridge's NeoForge install never finishes, the jars NeoForge's installer generates are missing: " +
-                "the patched Minecraft client jar (libraries/net/minecraft/client/<version>) and NeoForge's own jars " +
-                "(libraries/net/neoforged/neoforge/<version>). Every mod then reports minecraft and neoforge as [MISSING], " +
-                "and the game stops at the loading screen with \"No value present\". Pressing update loader again fails the same way.\n\n" +
-                "Zalith Launcher's working NeoForge install has those jars. As root, this:\n" +
-                "• copies the ones DroidBridge is missing (or has as empty files) from Zalith; nothing is overwritten\n" +
-                "• then gives DroidBridge ownership of its folder, like the file access fix\n\n" +
-                "Install and launch the same NeoForge version in Zalith first. Close both launchers, and don't press " +
-                "update loader in DroidBridge afterwards, because it can remove the copied jars.",
+            "NeoForge's installer has to build some files on the device itself: the patched Minecraft client jars " +
+                "(libraries/net/minecraft/client/<version>) and NeoForge's client jar. When ${t.name}'s own install or " +
+                "\"update loader\" fails, those never appear. Every mod then reports minecraft and neoforge as [MISSING], and " +
+                "the game stops at the loading screen with \"No value present\".\n\n" +
+                "This does that install properly, as root:\n" +
+                "• downloads the official NeoForge installer from maven.neoforged.net (checked against its SHA-256)\n" +
+                "• runs it with ${t.name}'s own Java, straight into its .minecraft folder, outside the app's restrictions\n" +
+                "• removes the desktop-launcher leftovers it adds, then gives ${t.name} ownership of everything\n\n" +
+                "Use the NeoForge version your instance uses. Close ${t.name} first. It downloads a few files and can take " +
+                "several minutes; tap View result to follow it.",
         )
     }
 
-    private fun onLoaderCopy() {
+    private fun askNeoForgeVersion() {
+        val input = EditText(this).apply {
+            setText(nfVersion); setSingleLine(); inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setSelection(text.length)
+        }
+        val wrap = FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(input) }
+        MaterialAlertDialogBuilder(this).setTitle("NeoForge version")
+            .setMessage("The NeoForge version of your ${ownerTarget.name} instance, for example ${OwnerFix.NF_DEFAULT}.")
+            .setView(wrap)
+            .setPositiveButton("Repair") { _, _ ->
+                val v = input.text.toString().trim()
+                if (!OwnerFix.validVersion(v)) say("\"$v\" isn't a NeoForge version like ${OwnerFix.NF_DEFAULT}.")
+                else { nfVersion = v; onNeoForgeRepair(v) }
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun onNeoForgeRepair(v: String) {
         ownerInstalled()
-        val from = zalith ?: OwnerFix.ZALITH
-        val to = ownerTarget
+        val t = ownerTarget
+        say("Downloading the NeoForge $v installer…")
         thread {
+            OwnerFix.downloadInstaller(this, v)?.let { say(it); return@thread }
+            log("NeoForge $v installer downloaded")
             val owner = OwnerFix.script(this)
-            val copy = OwnerFix.copyScript(this)
-            val args = OwnerFix.copyArgs(this, from, to)
-            log("NeoForge loader copy: arguments ${args.joinToString(" ")}")
+            val repair = OwnerFix.nfScript(this)
+            val args = OwnerFix.nfArgs(this, v, t)
+            log("NeoForge repair: arguments ${args.joinToString(" ")}")
             if (RamFix.suInstalled() && RamFix.hasRoot()) {
-                log("NeoForge loader copy: running as root (su)…")
-                val out = OwnerFix.runCopyWithSu(owner, copy, args)
+                say("Running the NeoForge installer as root. This can take several minutes…")
+                val out = OwnerFix.runRepairWithSu(owner, repair, args)
                 say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.removePrefix("RESULT: ")
-                    ?: "NeoForge loader copy: su refused or failed.")
+                    ?: "NeoForge repair: su refused or failed.")
                 main.post { refreshOwner(); if (out != null) showLoaderReport() }
                 return@thread
             }
-            val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.COPY_RUN_FILE, OwnerFix.copyLines(owner, copy, args)) }
+            val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.NF_RUN_FILE, OwnerFix.nfLines(owner, repair, args)) }
                 .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
-            log("NeoForge loader copy: wrote ${RamFix.DOWNLOAD_DIR}/$name")
+            log("NeoForge repair: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
                 MaterialAlertDialogBuilder(this).setTitle("Run it with the Thor's Run Script")
                     .setMessage(
                         "No Magisk root here, so use the Thor's own root runner:\n\n" +
-                            "1. Close ${from.name} and ${to.name}.\n" +
+                            "1. Close ${t.name}.\n" +
                             "2. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
                             "3. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
-                            "4. Come back here and tap View result. It can take a minute.\n\n" +
-                            "The result is also saved as ${RamFix.DOWNLOAD_DIR}/${OwnerFix.copyReportName(to)}."
+                            "4. Come back here and tap View result. It says \"still running\" until the installer is done, " +
+                            "which can take several minutes.\n\n" +
+                            "The result is also saved as ${RamFix.DOWNLOAD_DIR}/${OwnerFix.nfReportName(t)}."
                     )
                     .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
                     .setNegativeButton("Later", null).show()
@@ -848,11 +867,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showLoaderReport() {
-        val r = OwnerFix.readReport(this, OwnerFix.copyReportName(ownerTarget))
-        val text = body(r ?: "No result yet. Tap Copy loader files, and if it uses Run Script, run that first.", 11.5f).apply {
+        val r = OwnerFix.readReport(this, OwnerFix.nfReportName(ownerTarget))
+        val text = body(r ?: "No result yet. Tap Repair NeoForge, and if it uses Run Script, run that first.", 11.5f).apply {
             typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(px(24), px(8), px(24), px(8))
         }
-        MaterialAlertDialogBuilder(this).setTitle("NeoForge loader copy")
+        MaterialAlertDialogBuilder(this).setTitle("NeoForge repair")
             .setView(ScrollView(this).apply { addView(text) })
             .setPositiveButton("Close", null).show()
         refreshOwner()

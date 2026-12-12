@@ -43,23 +43,29 @@ class OwnerFixTest {
         assertEquals(null, pick("com.zephyr.droidbridge" to "DroidBridge", "net.kdt.pojavlaunch" to "PojavLauncher"))
     }
 
-    /** The loader copy sends two scripts and an argument file in one Run Script file; each must rebuild exactly. */
-    @Test fun loaderCopyLinesRebuildBothScriptsAndArguments() {
-        val copy = File("src/main/assets/launcherfix/tfx_copyloader.sh").readText()
-        val args = listOf("com.movtery.zalithlauncher.v2", "ca.dnamobile.droidbridgelauncher", "10158", "10234")
-        val lines = OwnerFix.copyLines(script, copy, args)
+    /** The NeoForge repair sends two scripts and an argument file in one Run Script file; each must rebuild exactly. */
+    @Test fun neoForgeRepairLinesRebuildBothScriptsAndArguments() {
+        val repair = File("src/main/assets/launcherfix/tfx_neoforge.sh").readText()
+        val args = listOf("21.1.268", "ca.dnamobile.droidbridgelauncher", "10158", "10234")
+        val lines = OwnerFix.nfLines(script, repair, args)
         assertTrue(lines.all { it.length <= 120 && '\n' !in it && '\'' !in it && '"' !in it })
-        assertEquals("sh /data/local/tmp/tfx_copyloader.sh > /dev/null 2>&1 &", lines.last())
+        assertEquals("sh /data/local/tmp/tfx_neoforge.sh > /dev/null 2>&1 &", lines.last())
         fun rebuild(prefix: Char) = lines.filter { Regex("/$prefix\\d{3}$").containsMatchIn(it) }
             .joinToString("") { it.removePrefix("echo ").substringBefore(" >") }
             .let { String(Base64.getDecoder().decode(it)) }
         assertEquals(script, rebuild('p'))
-        assertEquals(copy, rebuild('q'))
-        assertEquals("ZP=com.movtery.zalithlauncher.v2\nDP=ca.dnamobile.droidbridgelauncher\nDU=10158\nME=10234\n", rebuild('r'))
-        val dir = lines.first().removePrefix("mkdir -p ")
-        assertTrue(lines.contains("cat $dir/q* | base64 -d > /data/local/tmp/tfx_copyloader.sh"))
-        assertTrue(lines.contains("cat $dir/r* | base64 -d > /data/local/tmp/tfx_cl.args"))
-        assertTrue(!copy.contains("\r"))
+        assertEquals(repair, rebuild('q'))
+        assertEquals("NV=21.1.268\nDP=ca.dnamobile.droidbridgelauncher\nDU=10158\nME=10234\n", rebuild('r'))
+        assertTrue(!repair.contains("\r"))
+    }
+
+    @Test fun neoForgeVersionsAndInstallerUrl() {
+        assertTrue(OwnerFix.validVersion("21.1.268"))
+        assertTrue(OwnerFix.validVersion("21.4.0-beta"))
+        assertTrue(!OwnerFix.validVersion("21.1.268; rm -rf /"))
+        assertTrue(!OwnerFix.validVersion(""))
+        assertEquals("https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-installer.jar",
+            OwnerFix.installerUrl("21.1.268"))
     }
 
     @Test fun summaryShowsTheResultLine() {

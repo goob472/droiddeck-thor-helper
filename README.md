@@ -192,19 +192,21 @@ Without, the app writes `Download/ThorFixer/tfx_fix_droidbridgelauncher.sh` for 
 Run Script (as Root)**, built the same way as the RAM fix's script. The result (which items it changed) is shown under
 **View result** and saved as `Download/ThorFixer/owner_fix_ca.dnamobile.droidbridgelauncher.txt`.
 
-## NeoForge loader from Zalith (root)
+## Repair NeoForge install (root)
 
-If DroidBridge's NeoForge install never generates its jars, every mod reports `minecraft` and `neoforge` as
-`[MISSING]` and the launch stops at the early loading screen with `NoSuchElementException: No value present` in
-`DisplayWindow.updateModuleReads`. Pressing **update loader** in DroidBridge fails the same way.
+NeoForge's installer has to build some jars on the device: the patched Minecraft client
+(`libraries/net/minecraft/client/<mcp>/…-srg.jar`, `-extra.jar`) and `neoforge-<v>-client.jar`. When DroidBridge's
+own install or **update loader** fails, those never appear. Every mod then reports `minecraft` and `neoforge` as
+`[MISSING]`, and the launch stops with `NoSuchElementException: No value present` in `DisplayWindow.updateModuleReads`.
 
-**Copy loader files** runs [`tfx_copyloader.sh`](app/src/main/assets/launcherfix/tfx_copyloader.sh) as root. It copies
-`libraries/net/minecraft/client/*` and `libraries/net/neoforged/neoforge/*` from Zalith Launcher's working install
-(`com.movtery.zalithlauncher.v2`) into DroidBridge's `.minecraft`. Only files DroidBridge is missing, or has as empty
-files, are copied, and nothing is overwritten. Then it runs the file access fix, so DroidBridge owns what it got. Install and
-launch the same NeoForge version in Zalith first, and don't press **update loader** in DroidBridge afterwards.
-Without Magisk it goes through **Run Script (as Root)** like the other fixes. That one file carries both scripts and
-an argument file, and the result is saved as `Download/ThorFixer/loader_copy_<package>.txt`.
+**Repair NeoForge** asks for the instance's NeoForge version, then downloads the official installer from
+maven.neoforged.net and checks it against the maven's SHA-256. Next it runs
+[`tfx_neoforge.sh`](app/src/main/assets/launcherfix/tfx_neoforge.sh) as root. That script runs the installer with
+DroidBridge's own Java (`runtimes/*21*`) in `--install-client` mode straight into its `.minecraft`. It removes the
+desktop-launcher leftovers the installer adds (`launcher_profiles.json`, `versions/neoforge-<v>`) when it created
+them, then runs the file access fix. The report, ending in a RESULT line, is saved as
+`Download/ThorFixer/neoforge_repair_<package>.txt`, and the full installer log goes to ThorFixer's own folder.
+Without Magisk it goes through **Run Script (as Root)**.
 
 ## Install and update with Obtainium
 
