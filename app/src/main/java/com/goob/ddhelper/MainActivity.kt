@@ -802,8 +802,9 @@ class MainActivity : AppCompatActivity() {
                 "\"update loader\" fails, those never appear. Every mod then reports minecraft and neoforge as [MISSING], and " +
                 "the game stops at the loading screen with \"No value present\".\n\n" +
                 "This does that install properly, as root:\n" +
-                "• downloads the official NeoForge installer from maven.neoforged.net (checked against its SHA-256)\n" +
-                "• runs it with ${t.name}'s own Java, straight into its .minecraft folder, outside the app's restrictions\n" +
+                "• downloads the official NeoForge installer from maven.neoforged.net, and the same Android build of Java 21 " +
+                "${t.name} uses (both checked against their SHA-256, about 36 MB the first time, kept in ${RamFix.DOWNLOAD_DIR})\n" +
+                "• runs the installer with that Java, straight into ${t.name}'s .minecraft folder, outside the app's restrictions\n" +
                 "• removes the desktop-launcher leftovers it adds, then gives ${t.name} ownership of everything\n\n" +
                 "Use the NeoForge version your instance uses. Close ${t.name} first. It downloads a few files and can take " +
                 "several minutes; tap View result to follow it.",
@@ -830,13 +831,12 @@ class MainActivity : AppCompatActivity() {
     private fun onNeoForgeRepair(v: String) {
         ownerInstalled()
         val t = ownerTarget
-        say("Downloading the NeoForge $v installer…")
         thread {
-            OwnerFix.downloadInstaller(this, v)?.let { say(it); return@thread }
-            log("NeoForge $v installer downloaded")
+            val files = OwnerFix.prepare(this, v) { say(it) }.getOrElse { say(it.message ?: "Download failed: $it"); return@thread }
+            log("NeoForge repair: ${files.installer} and ${files.jre} are in ${RamFix.DOWNLOAD_DIR}")
             val owner = OwnerFix.script(this)
             val repair = OwnerFix.nfScript(this)
-            val args = OwnerFix.nfArgs(this, v, t)
+            val args = OwnerFix.nfArgs(this, v, t, files)
             log("NeoForge repair: arguments ${args.joinToString(" ")}")
             if (RamFix.suInstalled() && RamFix.hasRoot()) {
                 say("Running the NeoForge installer as root. This can take several minutes…")

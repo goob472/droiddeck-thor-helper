@@ -4,23 +4,27 @@
 # -extra.jar) and neoforge-<v>-client.jar. When DroidBridge's own installer run fails (Android can kill
 # the Java process it starts), those jars never appear, every mod reports minecraft and neoforge as
 # [MISSING], and the game stops at the early loading screen.
-# This runs the official NeoForge installer (downloaded by ThorFixer from maven.neoforged.net) as root,
-# with DroidBridge's own Java, straight into DroidBridge's .minecraft. Then it cleans up the extra files
+# This runs the official NeoForge installer as root, straight into DroidBridge's .minecraft, with the
+# same Android build of Java 21 DroidBridge uses. ThorFixer downloads both into Download/ThorFixer (the
+# Thor's Run Script can't see inside other apps' private folders, so DroidBridge's own copy is out of reach)
+# and this unpacks the Java into /data/local/tmp/tfx_jre21. Then it cleans up the extra files
 # the installer leaves for the desktop launcher and runs tfx_owner.sh so DroidBridge owns everything.
-# Usage: sh tfx_neoforge.sh <neoforge version> <droidbridge package> [droidbridge uid] [ThorFixer uid]
-# Without arguments it reads them from /data/local/tmp/tfx_nf.args (NV= DP= DU= ME=).
+# Usage: sh tfx_neoforge.sh <neoforge version> <droidbridge package> <droidbridge uid|-> <ThorFixer uid|->
+#        <installer file> <java .tar.gz file>   (the files are names in Download/ThorFixer)
+# Without arguments it reads them from /data/local/tmp/tfx_nf.args (NV= DP= DU= ME= IJ= JA=).
 T=/data/local/tmp
-if [ $# -eq 0 ] && [ -f $T/tfx_nf.args ]; then . $T/tfx_nf.args; else NV=$1; DP=$2; DU=$3; ME=$4; fi
+if [ $# -eq 0 ] && [ -f $T/tfx_nf.args ]; then . $T/tfx_nf.args; else NV=$1; DP=$2; DU=$3; ME=$4; IJ=$5; JA=$6; fi
+[ "$DU" = - ] && DU=; [ "$ME" = - ] && ME=
 APP=/data/data/com.goob.ddhelper
 OUT=$APP/files/launcherfix
 DL=/data/media/0/Download/ThorFixer
 NAME=neoforge_repair_$DP.txt
-JAR=$OUT/neoforge-$NV-installer.jar
+JAR=$DL/$IJ
+JZ=$DL/$JA
+J=$T/tfx_jre21
 MC=/data/media/0/Android/data/$DP/files/.minecraft
 W=$T/tfx_nf
 NFL=$MC/libraries/net/neoforged/neoforge/$NV
-# Tests point these at stand-ins.
-[ -n "$TFX_RUNTIMES" ] || TFX_RUNTIMES=/data/data/$DP/runtimes
 
 save() {
   uid=$ME
@@ -51,25 +55,29 @@ repair() {
     echo "RESULT: DroidBridge's .minecraft folder isn't there ($MC). Open DroidBridge and create the instance first."
     return
   fi
-  if [ ! -s "$JAR" ]; then
-    echo "RESULT: the installer for NeoForge $NV isn't downloaded. Open ThorFixer and try again."
+  if [ -z "$IJ" ] || [ ! -s "$JAR" ]; then
+    echo "RESULT: the NeoForge installer isn't in Download/ThorFixer ($IJ). Tap Repair NeoForge in ThorFixer again."
+    return
+  fi
+  if [ -z "$JA" ] || [ ! -s "$JZ" ]; then
+    echo "RESULT: Java isn't in Download/ThorFixer ($JA). Tap Repair NeoForge in ThorFixer again."
     return
   fi
   echo "generated jars before:"; generated
-  # DroidBridge's Java: the newest runtime folder it has (NeoForge 21 needs Java 21).
-  J=
-  for r in $(ls -d $TFX_RUNTIMES/*/ 2>/dev/null | sort -r); do
-    [ -f "${r}bin/java" ] && { J=${r%/}; case $J in *21*) break ;; esac; }
-  done
-  if [ -z "$J" ]; then
-    echo "RESULT: couldn't find DroidBridge's Java in $TFX_RUNTIMES. Launch any instance in DroidBridge once so it unpacks Java, then try again."
-    return
+  # Unpack Java once per download (the marker is the archive's size and time).
+  mark="$(stat -c '%s %Y' "$JZ")"
+  if [ ! -x $J/bin/java ] || [ "$(cat $J/.tfx 2>/dev/null)" != "$mark" ]; then
+    echo "unpacking Java from $JA…"
+    rm -rf $J; mkdir -p $J
+    if ! tar xzf "$JZ" -C $J; then
+      echo "RESULT: couldn't unpack $JA. Delete it from Download/ThorFixer and tap Repair NeoForge again."
+      return
+    fi
+    chmod -R 755 $J/bin $J/lib/jspawnhelper $J/lib/jexec 2>/dev/null
+    echo "$mark" > $J/.tfx
   fi
-  L=$J/lib; [ -d $L/aarch64 ] && L=$L/aarch64
-  S=$L/server; [ -d $S ] || S=$L
-  NL=$(pm path $DP 2>/dev/null | head -n 1 | sed 's/^package://'); NL=${NL%/*}/lib/arm64
-  echo "java: $J"
-  chmod 755 $J/bin/java 2>/dev/null
+  L=$J/lib
+  echo "java: $J ($(grep JAVA_RUNTIME_VERSION $J/release 2>/dev/null | cut -d'"' -f2))"
   rm -rf $W; mkdir -p $W/tmp
   # The installer refuses a folder without a desktop launcher profile, and adds a version folder named
   # neoforge-<v>; DroidBridge uses its own, so both are removed afterwards if the installer made them.
@@ -77,13 +85,20 @@ repair() {
   [ -f $MC/launcher_profiles.json ] || { echo '{"profiles":{}}' > $MC/launcher_profiles.json; made_profile=1; }
   [ -d $MC/versions/neoforge-$NV ] || made_version=1
   echo "running the NeoForge installer (this downloads a few files and can take several minutes)…"
-  ( cd $W && HOME=$MC TMPDIR=$W/tmp JAVA_HOME=$J LD_LIBRARY_PATH=$S:$L/jli:$L:$NL \
-      timeout 1800 $J/bin/java -Xmx1536m -Djava.awt.headless=true -Djava.io.tmpdir=$W/tmp \
-      -Djava.home=$J -Duser.home=$MC -jar $JAR --install-client $MC ) > $W/installer.log 2>&1
-  rc=$?
+  run() {
+    ( cd $W && HOME=$MC TMPDIR=$W/tmp JAVA_HOME=$J LD_LIBRARY_PATH=$L/server:$L/jli:$L \
+        timeout 1800 $1 $J/bin/java -Xmx1536m -Djava.awt.headless=true -Djava.io.tmpdir=$W/tmp \
+        -Djava.home=$J -Duser.home=$MC -jar "$JAR" --install-client $MC ) >> $W/installer.log 2>&1
+  }
+  run; rc=$?
+  # If Android won't start the binary directly, start it through its own linker, as DroidBridge does.
+  if [ "$rc" = 126 ] || [ "$rc" = 127 ]; then
+    echo "java wouldn't start directly ($rc); retrying through the system linker"
+    run /system/bin/linker64; rc=$?
+  fi
   echo "installer exit code: $rc"
   echo "--- installer log (last 25 lines)"
-  grep -v "^  *at \|Downloading\|Checksum\|Considering\|  File exists" $W/installer.log | tail -n 25 | cut -c1-200
+  grep -v -E "^[[:space:]]+at |Downloading|Checksum|Considering|File exists|^  [^ ]+\.class$|^  [^ ]+/$" $W/installer.log | tail -n 25 | cut -c1-200
   cp $W/installer.log $OUT/neoforge_installer_$DP.log 2>/dev/null
   [ -n "$made_profile" ] && rm -f $MC/launcher_profiles.json $MC/launcher_profiles.json.bak 2>/dev/null
   [ -n "$made_version" ] && rm -rf $MC/versions/neoforge-$NV

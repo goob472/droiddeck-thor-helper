@@ -113,41 +113,97 @@ object OwnerFix {
     fun installerUrl(v: String) = "$NF_MAVEN/$v/${installerName(v)}"
 
     /**
-     * Downloads NeoForge's installer from its official maven into files/launcherfix, checked against the
-     * maven's own SHA-256. Returns null when it's there, or what went wrong.
+     * Java for the installer: the Android build of OpenJDK 21 that PojavLauncher-family launchers (DroidBridge
+     * included) run, from AngelAuraMC's release, pinned by SHA-256. Android has no xz, so it's repacked as .tar.gz.
      */
-    fun downloadInstaller(ctx: Context, v: String): String? {
-        if (!validVersion(v)) return "\"$v\" isn't a NeoForge version like $NF_DEFAULT."
-        val dir = File(ctx.filesDir, "launcherfix").apply { mkdirs(); setExecutable(true, false); setReadable(true, false) }
-        val out = File(dir, installerName(v))
-        return try {
-            fun get(url: String): ByteArray? {
-                val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                c.connectTimeout = 15000; c.readTimeout = 60000; c.setRequestProperty("User-Agent", "ThorFixer")
-                return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { c.disconnect() }
-            }
-            val want = get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
-                ?: return "NeoForge $v wasn't found on maven.neoforged.net. Check the version number."
-            if (out.isFile && ModDownload.sha256(out.readBytes()) == want) return null
-            val bytes = get(installerUrl(v)) ?: return "Couldn't download the NeoForge $v installer."
-            if (ModDownload.sha256(bytes) != want) return "The NeoForge $v installer download didn't match its checksum."
-            File(dir, out.name + ".part").apply { writeBytes(bytes); renameTo(out) }
-            out.setReadable(true, false)
-            null
-        } catch (e: Exception) {
-            "Couldn't download the NeoForge $v installer: ${e.message}"
+    class Jre(val abi: String, val sha256: String) {
+        val url get() = "https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre21/jre21-android-$abi.tar.xz"
+        val file get() = "tfx_jre21-$abi.tar.gz"
+    }
+    val JRES = listOf(
+        Jre("arm64", "8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe"),
+        Jre("x86_64", "cb88723961f5f9ad63afa1f212eb199816c27cabfd7dc66567bde1d8fb69713b"),
+    )
+    fun jreFor(abis: Array<String> = android.os.Build.SUPPORTED_64_BIT_ABIS): Jre? = abis.firstNotNullOfOrNull { a ->
+        JRES.firstOrNull { it.abi == a.replace("arm64-v8a", "arm64") }
+    }
+
+    private fun open(url: String): java.net.HttpURLConnection {
+        var c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        var hops = 0
+        while (true) {
+            c.connectTimeout = 15000; c.readTimeout = 60000; c.instanceFollowRedirects = false
+            c.setRequestProperty("User-Agent", "ThorFixer")
+            if (c.responseCode !in 300..399 || hops++ >= 5) return c
+            val next = c.getHeaderField("Location") ?: return c
+            c.disconnect()
+            require(next.startsWith("https://")) { "refused a non-https redirect" }
+            c = java.net.URL(next).openConnection() as java.net.HttpURLConnection
         }
     }
 
-    /** NeoForge version, the launcher's package, then its user id and ThorFixer's when Android knows them. */
-    fun nfArgs(ctx: Context, v: String, t: Target): List<String> {
+    private fun get(url: String): ByteArray? {
+        val c = open(url)
+        return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { c.disconnect() }
+    }
+
+    /** What the repair downloads, as named in Download/ThorFixer. */
+    data class Files(val installer: String, val jre: String)
+
+    /**
+     * Puts NeoForge's installer (checked against its maven's SHA-256) and Java (pinned SHA-256) in
+     * Download/ThorFixer, reusing earlier downloads. Returns the file names, or the error message.
+     */
+    fun prepare(ctx: Context, v: String, status: (String) -> Unit): Result<Files> = runCatching {
+        if (!validVersion(v)) error("\"$v\" isn't a NeoForge version like $NF_DEFAULT.")
+        val prefs = ctx.getSharedPreferences("thorfixer", Context.MODE_PRIVATE)
+        val want = get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
+            ?: error("NeoForge $v wasn't found on maven.neoforged.net. Check the version number.")
+        var inst = prefs.getString("nf_jar_$want", null)?.takeIf { RamFix.findInDownloads(ctx, it) != null }
+        if (inst == null) {
+            status("Downloading the NeoForge $v installer…")
+            val bytes = get(installerUrl(v)) ?: error("Couldn't download the NeoForge $v installer.")
+            if (ModDownload.sha256(bytes) != want) error("The NeoForge $v installer download didn't match its checksum.")
+            inst = RamFix.writeToDownloads(ctx, installerName(v), "application/java-archive") { it.write(bytes) }
+            prefs.edit().putString("nf_jar_$want", inst).apply()
+        }
+        val jre = jreFor() ?: error("No Java build for this device's CPU.")
+        var jf = prefs.getString("jre_${jre.sha256}", null)?.takeIf { RamFix.findInDownloads(ctx, it) != null }
+        if (jf == null) {
+            status("Downloading Java 21 for the installer (about 29 MB)…")
+            val tmp = File(ctx.cacheDir, "jre21.tar.xz")
+            val c = open(jre.url)
+            try {
+                if (c.responseCode != 200) error("Couldn't download Java (HTTP ${c.responseCode}).")
+                c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 16) } }
+            } finally { c.disconnect() }
+            try {
+                val sha = java.security.MessageDigest.getInstance("SHA-256").let { md ->
+                    tmp.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+                    md.digest().joinToString("") { "%02x".format(it) }
+                }
+                if (sha != jre.sha256) error("The Java download didn't match its checksum.")
+                status("Unpacking Java…")
+                jf = RamFix.writeToDownloads(ctx, jre.file, "application/gzip") { out ->
+                    org.tukaani.xz.XZInputStream(tmp.inputStream().buffered(1 shl 16)).use { xz ->
+                        java.util.zip.GZIPOutputStream(out, 1 shl 16).use { gz -> xz.copyTo(gz, 1 shl 16) }
+                    }
+                }
+                prefs.edit().putString("jre_${jre.sha256}", jf).apply()
+            } finally { tmp.delete() }
+        }
+        Files(inst, jf!!)
+    }
+
+    /** NeoForge version, the launcher's package, its user id and ThorFixer's (when Android knows them), then the files. */
+    fun nfArgs(ctx: Context, v: String, t: Target, f: Files): List<String> {
         val uid = runCatching { ctx.packageManager.getApplicationInfo(t.pkg, 0).uid }.getOrNull()
-        return listOfNotNull(v, t.pkg, uid?.toString(), uid?.let { ctx.applicationInfo.uid.toString() })
+        return listOf(v, t.pkg, uid?.toString() ?: "", uid?.let { ctx.applicationInfo.uid.toString() } ?: "", f.installer, f.jre)
     }
 
     /** Run Script lines: both scripts and the arguments as a small file, so every line stays short. */
     fun nfLines(owner: String, repair: String, args: List<String>): List<String> {
-        val names = listOf("NV", "DP", "DU", "ME")
+        val names = listOf("NV", "DP", "DU", "ME", "IJ", "JA")
         val argFile = args.mapIndexed { i, v -> "${names[i]}=$v" }.joinToString("\n", postfix = "\n")
         return bundle(listOf(SCRIPT to owner, NF_SCRIPT to repair, NF_ARGS to argFile), "sh $NF_SCRIPT > /dev/null 2>&1 &")
     }
@@ -156,7 +212,7 @@ object OwnerFix {
     fun runRepairWithSu(owner: String, repair: String, args: List<String>): String? {
         RamFix.su("cat > $SCRIPT", owner) ?: return null
         RamFix.su("cat > $NF_SCRIPT", repair) ?: return null
-        return RamFix.su("sh $NF_SCRIPT ${args.joinToString(" ")}", timeoutS = 2000)
+        return RamFix.su("sh $NF_SCRIPT ${args.joinToString(" ") { it.ifEmpty { "-" } }}", timeoutS = 2000)
     }
 
     /** A report the root scripts left in this app's folder, or null. */

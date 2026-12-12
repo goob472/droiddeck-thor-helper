@@ -199,14 +199,16 @@ NeoForge's installer has to build some jars on the device: the patched Minecraft
 own install or **update loader** fails, those never appear. Every mod then reports `minecraft` and `neoforge` as
 `[MISSING]`, and the launch stops with `NoSuchElementException: No value present` in `DisplayWindow.updateModuleReads`.
 
-**Repair NeoForge** asks for the instance's NeoForge version, then downloads the official installer from
-maven.neoforged.net and checks it against the maven's SHA-256. Next it runs
-[`tfx_neoforge.sh`](app/src/main/assets/launcherfix/tfx_neoforge.sh) as root. That script runs the installer with
-DroidBridge's own Java (`runtimes/*21*`) in `--install-client` mode straight into its `.minecraft`. It removes the
-desktop-launcher leftovers the installer adds (`launcher_profiles.json`, `versions/neoforge-<v>`) when it created
-them, then runs the file access fix. The report, ending in a RESULT line, is saved as
-`Download/ThorFixer/neoforge_repair_<package>.txt`, and the full installer log goes to ThorFixer's own folder.
-Without Magisk it goes through **Run Script (as Root)**.
+**Repair NeoForge** asks for the instance's NeoForge version. ThorFixer then saves two files in `Download/ThorFixer`:
+the official installer from maven.neoforged.net (checked against the maven's SHA-256), and the Android build of OpenJDK 21
+that DroidBridge also runs, from [AngelAuraMC's release](https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/tag/download_jre21).
+The Java is pinned by SHA-256 and repacked from `.tar.xz` to `.tar.gz`, because Android has no xz. ThorFixer uses its own
+copy because the Thor's Run Script can't see inside DroidBridge's private folder. As root,
+[`tfx_neoforge.sh`](app/src/main/assets/launcherfix/tfx_neoforge.sh) unpacks the Java into `/data/local/tmp/tfx_jre21`
+and runs the installer in `--install-client` mode straight into DroidBridge's `.minecraft`. If Android won't start that
+Java directly, it retries through `/system/bin/linker64`. It removes the desktop-launcher leftovers the installer adds
+(`launcher_profiles.json`, `versions/neoforge-<v>`) when it created them, then runs the file access fix. The report is saved
+as `Download/ThorFixer/neoforge_repair_<package>.txt`. Without Magisk it goes through **Run Script (as Root)**.
 
 ## Install and update with Obtainium
 
