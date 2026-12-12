@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 dark scheme from the seed green #1E6B4A, on a true-black background for the Thor's OLED screens. -->
+<resources>
+    <color name="icon_background">#E8F1EC</color>
+    <color name="md_primary">#8BD6B0</color>
+    <color name="md_on_primary">#003824</color>
+    <color name="md_primary_container">#005236</color>
+    <color name="md_on_primary_container">#A6F2CB</color>
+    <color name="md_secondary">#B4CCBD</color>
+    <color name="md_on_secondary">#1F352A</color>
+    <color name="md_secondary_container">#354B3F</color>
+    <color name="md_on_secondary_container">#D0E8D8</color>
+    <color name="md_tertiary">#A5CCDE</color>
+    <color name="md_on_tertiary">#063543</color>
+    <color name="md_tertiary_container">#244C5A</color>
+    <color name="md_on_tertiary_container">#C1E8FB</color>
+    <color name="md_error">#FFB4AB</color>
+    <color name="md_on_error">#690005</color>
+    <color name="md_error_container">#93000A</color>
+    <color name="md_on_error_container">#FFDAD6</color>
+    <color name="md_surface">#000000</color>
+    <color name="md_on_surface">#DFE4DE</color>
+    <color name="md_on_surface_variant">#C0C9C1</color>
+    <color name="md_surface_container_lowest">#0A0F0C</color>
+    <color name="md_surface_container_low">#141A16</color>
+    <color name="md_surface_container">#181E1A</color>
+    <color name="md_surface_container_high">#232925</color>
+    <color name="md_surface_container_highest">#2E3430</color>
+    <color name="md_outline">#8A938B</color>
+    <color name="md_outline_variant">#404943</color>
+    <color name="md_inverse_surface">#DFE4DE</color>
+    <color name="md_inverse_on_surface">#2C322D</color>
+    <color name="md_inverse_primary">#1E6B4A</color>
+</resources>

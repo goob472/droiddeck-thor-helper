@@ -1,12 +1,23 @@
 package com.goob.ddhelper
 
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
+import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,15 +27,16 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.content.Intent
-import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.R as MR
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.snackbar.Snackbar
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -37,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     /** Steam libraries DroidDeck registered on shared/SD storage that haven't been granted yet. */
     private var missingLibraries: List<String> = emptyList()
     private val scanReports = HashMap<String, String>()
+    /** The setup banner's button: choose DroidDeck's folder, or grant a Steam library folder. */
     private lateinit var grantBtn: MaterialButton
 
     /** Android's folder picker. Opens on DroidDeck's folder, or on a Steam library that needs a grant. */
@@ -49,14 +62,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var logText: TextView
     private val rows = ArrayList<Row>()
 
-    /** The views of one game card. */
+    /** The views of one game's row in the list. */
     private inner class Row(
         val game: Game,
         val art: ImageView,
         val letter: TextView,
         val status: TextView,
-        /** One button per pack (settings, UI mod, extras), keyed by pack kind. */
-        val buttons: LinkedHashMap<String, MaterialButton>,
     )
 
     private val dp get() = resources.displayMetrics.density
@@ -65,10 +76,17 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         games = GameDb.parse(assets.open("games.json").bufferedReader().readText())
+        savedInstanceState?.getString("selected")?.let { selected = it }
         setContentView(buildUi())
         refreshButtons()
         loadArt()
+        if (twoPane) select(selected)
         requestAccess()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("selected", selected)
     }
 
     override fun onResume() {
@@ -78,190 +96,415 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- UI construction ----------
+    // Settings-style layout (Material 3): grouped list rows on the left, the selected item's details and
+    // actions in a pane on the right. On a narrow screen the details open in a bottom sheet instead.
 
-    private fun card(vararg children: View, padV: Int = 12): MaterialCardView {
-        val inner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(14), px(padV), px(14), px(padV))
-            children.forEach { addView(it) }
-        }
-        return MaterialCardView(this).apply {
-            radius = px(16).toFloat()
-            useCompatPadding = true
-            addView(inner)
-        }
+    /** Landscape on the Thor's main screen; the bottom screen and portrait get one column. */
+    private val twoPane get() = resources.configuration.screenWidthDp >= 600
+    /** What the details show: "ram", "owner" or a game id. */
+    private var selected = "ram"
+    private val listRows = HashMap<String, View>()
+    private lateinit var root: View
+    private lateinit var detailBox: LinearLayout
+    private var detailScroll: ScrollView? = null
+    private var sheet: BottomSheetDialog? = null
+    private var sheetBox: LinearLayout? = null
+    private lateinit var banner: View
+    private lateinit var bannerText: TextView
+    private val artBitmaps = HashMap<Long, Bitmap>()
+    /** Current-state text per game id, read from DroidDeck's files when the game is selected. */
+    private val stateCache = HashMap<String, String>()
+    /** True while switches are set from code, so their listeners don't act. */
+    private var quiet = false
+
+    private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+    private val match = ViewGroup.LayoutParams.MATCH_PARENT
+
+    private fun col(attr: Int) = MaterialColors.getColor(this, attr, Color.MAGENTA)
+
+    private fun text(t: CharSequence, style: Int, colorAttr: Int = MR.attr.colorOnSurface) = TextView(this).apply {
+        setTextAppearance(style); text = t; setTextColor(col(colorAttr))
     }
 
+    private fun support(t: String = "") = text(t, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant)
+
+    /** Plain text for dialogs. */
     private fun body(t: String = "", size: Float = 14f) =
-        TextView(this).apply { text = t; textSize = size; setLineSpacing(0f, 1.15f) }
+        TextView(this).apply { text = t; textSize = size; setLineSpacing(0f, 1.15f); setTextColor(col(MR.attr.colorOnSurface)) }
 
-    private fun section(t: String) = body(t, 13f).apply {
-        setTypeface(typeface, Typeface.BOLD); alpha = 0.7f; isAllCaps = true; setPadding(px(10), px(10), 0, px(2))
+    private fun rounded(color: Int, radiusDp: Int = 16) =
+        GradientDrawable().apply { cornerRadius = px(radiusDp).toFloat(); setColor(color) }
+
+    private fun vertical(vararg children: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; children.forEach { addView(it) }
     }
 
-    private fun outlined(label: String) =
-        MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { text = label }
+    private enum class Tone { GOOD, INFO, NEUTRAL }
 
-    private fun buildUi(): View {
-        // Compact top bar: title and root status on the left, the two app-level buttons on the right.
-        val header = TextView(this).apply {
-            text = "ThorFixer"
-            textSize = 19f; setTypeface(typeface, Typeface.BOLD)
+    /** A small status label. Always text plus colour, never colour alone. */
+    private fun chip(t: String, tone: Tone) = text(t, MR.style.TextAppearance_Material3_LabelLarge).apply {
+        val (bg, fg) = when (tone) {
+            Tone.GOOD -> MR.attr.colorPrimaryContainer to MR.attr.colorOnPrimaryContainer
+            Tone.INFO -> MR.attr.colorTertiaryContainer to MR.attr.colorOnTertiaryContainer
+            Tone.NEUTRAL -> MR.attr.colorSurfaceContainerHighest to MR.attr.colorOnSurfaceVariant
         }
-        accessText = body("Checking access…", 12.5f).apply { alpha = 0.8f; maxLines = 3 }
-        val titleBlock = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(header); addView(accessText)
-        }
-        grantBtn = outlined("Choose DroidDeck folder").apply { withIcon(R.drawable.ic_lock_open); setOnClickListener { onGrantButton() } }
-        val openBtn = outlined("Open DroidDeck").apply { withIcon(R.drawable.ic_launch); setOnClickListener { openDroidDeck() } }
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-        // Landscape (the Thor's main screen): title left, buttons right. Narrow/portrait: buttons go
-        // under the title as a row of two, so the title never gets squeezed.
-        val narrow = resources.configuration.screenWidthDp < 600
-        val topBar = LinearLayout(this).apply {
-            orientation = if (narrow) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            gravity = if (narrow) Gravity.START else Gravity.CENTER_VERTICAL
-            setPadding(px(8), px(4), px(4), px(4))
-            if (narrow) {
-                addView(titleBlock)
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    addView(grantBtn, LinearLayout.LayoutParams(0, wrap, 1f))
-                    addView(openBtn, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = px(8) })
-                })
-            } else {
-                addView(titleBlock, LinearLayout.LayoutParams(0, wrap, 1f))
-                addView(grantBtn, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = px(8) })
-                addView(openBtn, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = px(8) })
-            }
-        }
-
-        logText = body("", 11.5f).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
-        val logTitle = body("Log · v${BuildConfig.VERSION_NAME}", 14f).apply { setTypeface(typeface, Typeface.BOLD) }
-
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(10), px(6), px(10), px(24))
-            addView(topBar)
-            addView(section("Thor fixes"))
-            addView(ramCard())
-            addView(ownerCard())
-            addView(section("DroidDeck games"))
-            games.forEach { addView(gameCard(it)) }
-            addView(card(logTitle, logText))
-        }
-        return ScrollView(this).apply {
-            isFillViewport = true
-            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        background = rounded(col(bg), 8); setTextColor(col(fg))
+        setPadding(px(10), px(3), px(10), px(3))
     }
 
-    private fun gameCard(g: Game): View {
-        // Left: cover art (portrait capsule from Steam's cache) with a letter placeholder underneath.
-        val artW = px(64); val artH = px(96)
-        val letter = TextView(this).apply {
-            text = g.name.first().uppercase()
-            textSize = 30f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(colorFor(g.id)) }
-        }
-        val art = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            visibility = View.GONE
-            clipToOutline = true
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) =
-                    outline.setRoundRect(0, 0, view.width, view.height, px(10).toFloat())
-            }
-        }
-        val artBox = FrameLayout(this).apply {
-            addView(letter, FrameLayout.LayoutParams(artW, artH))
-            addView(art, FrameLayout.LayoutParams(artW, artH))
-        }
+    private fun wrapLp(top: Int = 0) = LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = px(top) }
 
-        // Middle: title and status. Tapping it opens the details.
-        val title = body(g.name, 17f).apply { setTypeface(typeface, Typeface.BOLD) }
-        val status = body("", 12.5f).apply { alpha = 0.8f }
-        val details = body("Details ›", 12.5f).apply { setTextColor(Color.parseColor("#4FC3F7")); setPadding(0, px(4), 0, 0) }
-        val middle = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(12), 0, px(8), 0)
-            addView(title); addView(status); addView(details)
-            isClickable = true
-            setOnClickListener { showDetails(g) }
+    /** Row background: ripple, a filled highlight when selected, and a clear outline when the D-pad is on it. */
+    private fun rowBackground(): Drawable {
+        val r = px(12).toFloat()
+        val states = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+                cornerRadius = r; setColor(col(MR.attr.colorSecondaryContainer)); setStroke(px(2), col(MR.attr.colorPrimary))
+            })
+            addState(intArrayOf(android.R.attr.state_activated), GradientDrawable().apply {
+                cornerRadius = r; setColor(col(MR.attr.colorSecondaryContainer))
+            })
+            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
         }
+        val ripple = (col(MR.attr.colorOnSurface) and 0x00FFFFFF) or 0x1F000000
+        return RippleDrawable(ColorStateList.valueOf(ripple), states, rounded(Color.WHITE, 12))
+    }
 
-        // Right: the two actions.
-        val buttons = LinkedHashMap<String, MaterialButton>()
-        g.packs.forEachIndexed { i, pack ->
-            buttons[pack.kind] = (if (i == 0) MaterialButton(this) else outlined("")).apply { setOnClickListener { onPack(g, pack) } }
-        }
-        // ~176dp on the Thor's landscape screen, narrower in portrait so the title keeps room.
-        val btnW = px((resources.configuration.screenWidthDp * 0.36f).toInt().coerceIn(128, 190))
-        val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            buttons.values.forEach { addView(it, LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-        }
+    private fun leadIcon(res: Int) = ImageView(this).apply {
+        setImageResource(res); imageTintList = ColorStateList.valueOf(col(MR.attr.colorPrimary))
+        layoutParams = LinearLayout.LayoutParams(px(24), px(24))
+    }
 
-        val rowLayout = LinearLayout(this).apply {
+    private fun chevron() = ImageView(this).apply {
+        setImageResource(R.drawable.ic_chevron_right)
+        imageTintList = ColorStateList.valueOf(col(MR.attr.colorOnSurfaceVariant))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    /** One list row: leading icon or art, title and status, and an optional switch or chevron. */
+    private fun listRow(key: String?, lead: View, title: String, status: TextView, trail: View?, onClick: () -> Unit) =
+        LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(artBox, LinearLayout.LayoutParams(artW, artH))
-            addView(middle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(right)
+            minimumHeight = px(64)
+            setPadding(px(14), px(10), px(14), px(10))
+            background = rowBackground()
+            isFocusable = true; isClickable = true
+            setOnClickListener { onClick() }
+            val texts = vertical(text(title, MR.style.TextAppearance_Material3_TitleMedium), status)
+            addView(lead, (lead.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(wrap, wrap)).apply { marginEnd = px(16) })
+            addView(texts, LinearLayout.LayoutParams(0, wrap, 1f))
+            trail?.let { addView(it, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = px(12) }) }
+            if (key != null) listRows[key] = this
         }
-        rows += Row(g, art, letter, status, buttons)
-        return card(rowLayout, padV = 10)
+
+    /** Rows grouped on one rounded surface, like Android's Settings. */
+    private fun group(vararg rowViews: View) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(col(MR.attr.colorSurfaceContainer), 20)
+        setPadding(px(4), px(4), px(4), px(4))
+        rowViews.forEach { addView(it, LinearLayout.LayoutParams(match, wrap)) }
+    }
+
+    private fun section(t: String) = text(t, MR.style.TextAppearance_Material3_TitleSmall, MR.attr.colorPrimary).apply {
+        setPadding(px(16), px(20), 0, px(8))
+    }
+
+    private fun iconBtn(res: Int, desc: String, onClick: () -> Unit) =
+        MaterialButton(this, null, MR.attr.materialIconButtonStyle).apply {
+            setIconResource(res); iconSize = px(24)
+            iconTint = ColorStateList.valueOf(col(MR.attr.colorOnSurfaceVariant))
+            contentDescription = desc; tooltipText = desc
+            setOnClickListener { onClick() }
+        }
+
+    private fun filled(label: String, icon: Int, tag: String, onClick: () -> Unit) =
+        MaterialButton(this).apply { text = label; withIcon(icon); this.tag = tag; setOnClickListener { onClick() } }
+
+    private fun outlined(label: String, icon: Int, tag: String, onClick: () -> Unit) =
+        MaterialButton(this, null, MR.attr.materialButtonOutlinedStyle).apply {
+            text = label; withIcon(icon); this.tag = tag; setOnClickListener { onClick() }
+        }
+
+    private fun buildUi(): View {
+        accessText = text("Checking access…", MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply {
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(20), px(8), px(8), px(4))
+            addView(vertical(text("ThorFixer", MR.style.TextAppearance_Material3_TitleLarge), accessText), LinearLayout.LayoutParams(0, wrap, 1f))
+            addView(iconBtn(R.drawable.ic_launch, "Open DroidDeck") { openDroidDeck() })
+            addView(iconBtn(R.drawable.ic_folder, "Choose DroidDeck folder") { onGrantButton() })
+            addView(iconBtn(R.drawable.ic_article, "Log") { showLog() })
+        }
+
+        logText = TextView(this).apply {
+            setTextAppearance(MR.style.TextAppearance_Material3_BodySmall); textSize = 11.5f; typeface = Typeface.MONOSPACE
+            setTextColor(col(MR.attr.colorOnSurface)); setTextIsSelectable(true)
+        }
+
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(12), px(4), px(12), px(24))
+            addView(banner())
+            addView(section("Thor fixes"))
+            addView(group(ramRow(), bootRow(), ownerRow()))
+            addView(section("DroidDeck games"))
+            addView(group(*games.map { gameRow(it) }.toTypedArray()))
+        }
+        val listScroll = ScrollView(this).apply { addView(list) }
+        detailBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(20), px(20), px(20), px(20)) }
+        val content: View = if (twoPane) LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(listScroll, LinearLayout.LayoutParams(0, match, 1.15f))
+            val pane = ScrollView(this@MainActivity).apply {
+                background = rounded(col(MR.attr.colorSurfaceContainerLow), 24)
+                addView(detailBox)
+            }
+            detailScroll = pane
+            addView(pane, LinearLayout.LayoutParams(0, match, 1f).apply { setMargins(px(4), px(8), px(16), px(16)) })
+        } else listScroll
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(topBar)
+            addView(content, LinearLayout.LayoutParams(match, 0, 1f))
+        }
+        return root
+    }
+
+    private fun banner(): View {
+        bannerText = text("", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnPrimaryContainer)
+        grantBtn = MaterialButton(this).apply { text = "Choose folder"; setOnClickListener { onGrantButton() } }
+        banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(col(MR.attr.colorPrimaryContainer), 20)
+            setPadding(px(18), px(12), px(12), px(12))
+            addView(bannerText, LinearLayout.LayoutParams(0, wrap, 1f))
+            addView(grantBtn, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = px(12) })
+            visibility = View.GONE
+        }
+        return FrameLayout(this).apply { setPadding(0, px(8), 0, 0); addView(banner) }
+    }
+
+    /** Shows the setup banner with [msg] (null hides it), and its button labelled [button] (null hides that). */
+    private fun setBanner(msg: String?, button: String? = "Choose folder") {
+        banner.visibility = if (msg == null) View.GONE else View.VISIBLE
+        bannerText.text = msg ?: ""
+        grantBtn.visibility = if (button == null) View.GONE else View.VISIBLE
+        button?.let { grantBtn.text = it }
+    }
+
+    private fun gameRow(g: Game): View {
+        val w = px(40); val h = px(60)
+        val letter = TextView(this).apply {
+            text = g.name.first().uppercase()
+            setTextAppearance(MR.style.TextAppearance_Material3_TitleMedium); gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(colorFor(g.id), 8)
+        }
+        val art = coverView()
+        val thumb = FrameLayout(this).apply {
+            addView(letter, FrameLayout.LayoutParams(w, h)); addView(art, FrameLayout.LayoutParams(w, h))
+            layoutParams = LinearLayout.LayoutParams(w, h)
+        }
+        val status = support()
+        val row = listRow(g.id, thumb, g.name, status, chevron()) { select(g.id) }
+        rows += Row(g, art, letter, status)
+        return row
+    }
+
+    private fun coverView() = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        visibility = View.GONE
+        clipToOutline = true
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) =
+                outline.setRoundRect(0, 0, view.width, view.height, px(8).toFloat())
+        }
+    }
+
+    // ---------- details (pane or bottom sheet) ----------
+
+    private fun select(key: String) {
+        selected = key
+        listRows.forEach { (k, v) -> v.isActivated = twoPane && k == key }
+        games.firstOrNull { it.id == key }?.let { loadState(it) }
+        if (twoPane) {
+            renderInto(detailBox, keepFocus = false)
+            detailScroll?.scrollTo(0, 0)
+        } else {
+            sheet?.dismiss()
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(20), px(4), px(20), px(28)) }
+            sheetBox = box
+            renderInto(box, keepFocus = false)
+            sheet = BottomSheetDialog(this).apply {
+                setContentView(vertical(
+                    com.google.android.material.bottomsheet.BottomSheetDragHandleView(this@MainActivity),
+                    ScrollView(this@MainActivity).apply { addView(box) },
+                ))
+                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                behavior.skipCollapsed = true
+                setOnDismissListener { if (sheet === this) { sheet = null; sheetBox = null } }
+                show()
+            }
+        }
+    }
+
+    /** Rebuilds the details for what is selected, keeping the D-pad on the same button. */
+    private fun refreshDetail() {
+        if (!::detailBox.isInitialized) return
+        if (twoPane) renderInto(detailBox) else sheetBox?.let { if (sheet?.isShowing == true) renderInto(it) }
+    }
+
+    private fun renderInto(box: LinearLayout, keepFocus: Boolean = true) {
+        val focusTag = if (keepFocus) box.findFocus()?.tag else null
+        box.removeAllViews()
+        when (selected) {
+            "ram" -> ramDetail(box)
+            "owner" -> ownerDetail(box)
+            else -> games.firstOrNull { it.id == selected }?.let { gameDetail(box, it) } ?: ramDetail(box)
+        }
+        focusTag?.let { box.findViewWithTag<View>(it)?.requestFocus() }
+    }
+
+    private fun detailTitle(box: LinearLayout, title: String, chipText: String, tone: Tone, line: String?) {
+        box.addView(text(title, MR.style.TextAppearance_Material3_HeadlineSmall))
+        box.addView(chip(chipText, tone), wrapLp(8))
+        line?.let { box.addView(support(it).apply { setPadding(0, px(8), 0, 0) }) }
+    }
+
+    private fun detailButtons(box: LinearLayout, vararg buttons: MaterialButton) {
+        box.addView(View(this), LinearLayout.LayoutParams(1, px(12)))
+        buttons.forEach { box.addView(it, LinearLayout.LayoutParams(match, wrap)) }
+    }
+
+    private fun detailSection(box: LinearLayout, title: String, body: String) {
+        box.addView(text(title, MR.style.TextAppearance_Material3_TitleSmall, MR.attr.colorPrimary).apply { setPadding(0, px(20), 0, px(6)) })
+        box.addView(text(body, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant).apply { setTextIsSelectable(true) })
+    }
+
+    private fun gameDetail(box: LinearLayout, g: Game) {
+        val scanned = installs.containsKey(g.id)
+        val install = installs[g.id]
+        val w = px(84); val h = px(126)
+        val cover = FrameLayout(this).apply {
+            addView(TextView(this@MainActivity).apply {
+                text = g.name.first().uppercase(); setTextAppearance(MR.style.TextAppearance_Material3_HeadlineMedium)
+                gravity = Gravity.CENTER; setTextColor(Color.WHITE); background = rounded(colorFor(g.id), 10)
+            }, FrameLayout.LayoutParams(w, h))
+            artBitmaps[g.steamAppId]?.let { bmp ->
+                addView(coverView().apply { setImageBitmap(bmp); visibility = View.VISIBLE }, FrameLayout.LayoutParams(w, h))
+            }
+        }
+        val (chipText, tone) = when {
+            !scanned -> "Not checked yet" to Tone.NEUTRAL
+            install != null -> "Installed" to Tone.GOOD
+            else -> "Not installed in DroidDeck" to Tone.NEUTRAL
+        }
+        val head = vertical(
+            text(g.name, MR.style.TextAppearance_Material3_HeadlineSmall),
+            chip(chipText, tone).also { it.layoutParams = wrapLp(8) },
+            support(g.summary).apply { setPadding(0, px(8), 0, 0) },
+        )
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(cover, LinearLayout.LayoutParams(w, h))
+            addView(head, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = px(16) })
+        })
+        val buttons = g.packs.mapIndexed { i, pack ->
+            val label = packLabel(g, pack)
+            val icon = packIcon(g, pack)
+            val b = if (i == 0) filled(label, icon, "pack:${pack.kind}") { onPack(g, pack) }
+            else outlined(label, icon, "pack:${pack.kind}") { onPack(g, pack) }
+            b.isEnabled = packEnabled(g, pack)
+            b
+        }
+        detailButtons(box, *buttons.toTypedArray())
+        if (!connected) box.addView(support("Choose DroidDeck's folder at the top to check the install and apply settings.").apply { setPadding(0, px(4), 0, 0) })
+        detailSection(box, "Best settings", describe(g.settings))
+        (listOfNotNull(g.ui) + g.extras).forEach { detailSection(box, it.name, it.manual ?: describe(it)) }
+        if (g.notes.isNotEmpty()) detailSection(box, "Notes", g.notes.joinToString("\n\n") { "• $it" })
+        scanReports[g.id]?.let { detailSection(box, "Install check", it) }
+        detailSection(
+            box, "Current state",
+            if (!connected) "Choose DroidDeck's folder to read its current settings." else stateCache[g.id] ?: "Reading…",
+        )
+    }
+
+    /** Reads the game's current DroidDeck settings in the background for the details. */
+    private fun loadState(g: Game) {
+        val d = dd ?: return
+        if (!connected) return
+        thread {
+            val s = runCatching { applier(d).status(g) }.getOrElse { "Could not read status: ${it.message}" }
+            main.post { stateCache[g.id] = s; if (selected == g.id) refreshDetail() }
+        }
+    }
+
+    private fun showLog() {
+        (logText.parent as? ViewGroup)?.removeView(logText)
+        logText.setPadding(px(24), px(8), px(24), px(8))
+        val scroll = ScrollView(this).apply { addView(logText) }
+        MaterialAlertDialogBuilder(this).setTitle("Log · v${BuildConfig.VERSION_NAME}")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .show()
+        if (logText.text.isEmpty()) logText.text = "Nothing logged yet."
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /** Logs [msg] and shows it briefly at the bottom of the screen. */
+    private fun say(msg: String) {
+        log(msg)
+        main.post { Snackbar.make(root, msg, Snackbar.LENGTH_LONG).setAction("Log") { showLog() }.show() }
     }
 
     // ---------- RAM fix (root) ----------
 
     private lateinit var ramStatus: TextView
-    private lateinit var ramBoot: MaterialButton
+    private lateinit var ramSwitch: MaterialSwitch
+    private lateinit var ramBoot: MaterialSwitch
     /** Start at boot as the root script last reported it; null until it has run. */
     private var ramBootOn: Boolean? = null
+    private var ramState: RamFix.Status? = null
 
-    private fun ramCard(): View {
-        val title = body("RAM fix: stop loading-screen kills (root)", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
-        ramStatus = body("Status: checking…", 12.5f).apply { alpha = 0.85f }
-        val details = body("What it does ›", 12.5f).apply { setTextColor(Color.parseColor("#4FC3F7")); setPadding(0, px(4), 0, 0) }
-        val middle = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(4), 0, px(8), 0)
-            addView(title); addView(ramStatus); addView(details)
-            isClickable = true
-            setOnClickListener { showRamInfo() }
+    private fun ramRow(): View {
+        ramStatus = support("Checking…")
+        ramSwitch = MaterialSwitch(this).apply {
+            contentDescription = "RAM fix"
+            setOnCheckedChangeListener { _, on -> if (!quiet) { if (on) onRamStart() else onRamStop() } }
         }
-        val start = MaterialButton(this).apply { text = "Start RAM fix"; withIcon(R.drawable.ic_launch); setOnClickListener { onRamStart() } }
-        val stop = outlined("Stop RAM fix").apply { withIcon(R.drawable.ic_undo); setOnClickListener { onRamStop() } }
-        val logBtn = outlined("View log").apply { withIcon(R.drawable.ic_info); setOnClickListener { showRamLog() } }
-        ramBoot = outlined("Start at boot").apply { withIcon(R.drawable.ic_refresh); setOnClickListener { onRamBoot() } }
-        val btnW = px((resources.configuration.screenWidthDp * 0.36f).toInt().coerceIn(128, 190))
-        val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            listOf(start, stop, ramBoot, logBtn).forEach { addView(it, LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(middle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(right)
-        }
-        return card(row, padV = 10)
+        return listRow("ram", leadIcon(R.drawable.ic_memory), "RAM fix", ramStatus, ramSwitch) { select("ram") }
     }
 
-    /** One line for the card: running or not, and how fresh the log copy is. */
+    private fun bootRow(): View {
+        ramBoot = MaterialSwitch(this).apply {
+            contentDescription = "Start RAM fix at boot"
+            setOnCheckedChangeListener { _, on -> if (!quiet && on != (ramBootOn == true)) onRamBoot() }
+        }
+        return listRow(null, leadIcon(R.drawable.ic_power), "Start RAM fix at boot", support("Starts it again after every reboot"), ramBoot) {
+            ramBoot.toggle()
+        }
+    }
+
+    private fun ramRunning(st: RamFix.Status?): Boolean {
+        val age = st?.updated?.let { System.currentTimeMillis() / 1000 - it } ?: return false
+        return st.running == true && age < 90
+    }
+
+    /** One line for the row: running or not, and how fresh the log copy is. */
     private fun ramLine(st: RamFix.Status): String {
         val age = st.updated?.let { System.currentTimeMillis() / 1000 - it }
         val drops = st.log?.lines()?.count { it.contains(" drop(") } ?: 0
-        val boot = when (st.boot) { true -> " · starts at boot"; false -> " · not at boot"; null -> "" }
         return when {
-            st.running == true && age != null && age < 90 -> "Running ✓ · log updated ${age}s ago · $drops cache drop(s)$boot"
-            st.running == true && age != null -> "Not running now (last seen ${age / 60} min ago)$boot. Tap Start RAM fix."
-            st.running == false -> "Stopped$boot. Tap Start RAM fix."
-            st.log != null -> "Log found ($drops cache drop(s)); running state unknown. Tap View log."
-            else -> "Not started. Needs root: Magisk, or the Thor's Run Script (as Root)."
+            ramRunning(st) -> "Running · log updated ${age}s ago · $drops cache drop(s)"
+            st.running == true && age != null -> "Not running (last seen ${age / 60} min ago)"
+            st.running == false -> "Stopped"
+            st.log != null -> "Log found ($drops cache drops), running state unknown"
+            else -> "Off · needs root (Magisk or Run Script)"
         }
     }
 
@@ -270,26 +513,46 @@ class MainActivity : AppCompatActivity() {
         thread {
             val st = RamFix.status(this, allowSu = false)
             main.post {
+                ramState = st
                 ramStatus.text = ramLine(st)
                 ramBootOn = st.boot
-                ramBoot.text = if (st.boot == true) "Don't start at boot" else "Start at boot"
+                quiet = true
+                ramSwitch.isChecked = ramRunning(st)
+                ramBoot.isChecked = st.boot == true
+                quiet = false
+                if (selected == "ram") refreshDetail()
             }
         }
     }
 
-    private fun showRamInfo() {
-        AlertDialog.Builder(this).setTitle("RAM fix")
-            .setMessage(
-                "On the AYN Thor, DroidDeck can be killed by Android's memory guard (lmkd) on loading screens even with " +
-                    "RAM free: the GPU asks for memory faster than Android can clear its file cache, and Qualcomm keeps " +
-                    "2–3 GB of RAM switched off until pressure has already started (DroidDeck issue #3324).\n\n" +
-                    "This runs that issue's script (AYNRAMSCRIPT v7.2, MIT licence) as root while DroidDeck is open:\n" +
-                    "• it drops clean file cache before it piles up (only when it would free something)\n" +
-                    "• it switches the parked RAM on when DroidDeck starts\n\n" +
-                    "It changes no settings and writes only its log. A reboot stops it and undoes everything, unless " +
-                    "Start at boot is on: that adds one line to /data/boot_start.sh, which the Thor runs as root at boot. Tested by its author for 1 h 48 min of play on a 16 GB Thor with no kill."
-            )
-            .setPositiveButton("OK", null).show()
+    private fun ramDetail(box: LinearLayout) {
+        val st = ramState
+        val running = ramRunning(st)
+        val line = when {
+            running -> ramLine(st!!)
+            st?.log == null -> "Needs root: Magisk, or the Thor's Run Script (as Root)."
+            else -> ramLine(st)
+        } + if (ramBootOn == true) "\nStarts at boot." else ""
+        detailTitle(box, "RAM fix", if (running) "Running" else "Off", if (running) Tone.GOOD else Tone.NEUTRAL, line)
+        detailButtons(
+            box,
+            if (running) filled("Stop RAM fix", R.drawable.ic_undo, "ram:toggle") { onRamStop() }
+            else filled("Start RAM fix", R.drawable.ic_launch, "ram:toggle") { onRamStart() },
+            outlined("View log", R.drawable.ic_article, "ram:log") { showRamLog() },
+        )
+        detailSection(box, "Recent activity", RamFix.summary(st?.log))
+        detailSection(
+            box, "What it does",
+            "On the AYN Thor, DroidDeck can be killed by Android's memory guard (lmkd) on loading screens even with " +
+                "RAM free: the GPU asks for memory faster than Android can clear its file cache, and Qualcomm keeps " +
+                "2–3 GB of RAM switched off until pressure has already started (DroidDeck issue #3324).\n\n" +
+                "This runs that issue's script (AYNRAMSCRIPT v7.2, MIT licence) as root while DroidDeck is open:\n" +
+                "• it drops clean file cache before it piles up (only when it would free something)\n" +
+                "• it switches the parked RAM on when DroidDeck starts\n\n" +
+                "It changes no settings and writes only its log. It keeps running when this app is closed. A reboot " +
+                "stops it and undoes everything, unless Start at boot is on: that adds one line to /data/boot_start.sh, " +
+                "which the Thor runs as root at boot. Tested by its author for 1 h 48 min of play on a 16 GB Thor with no kill.",
+        )
     }
 
     private fun onRamStart() {
@@ -297,23 +560,24 @@ class MainActivity : AppCompatActivity() {
             val scripts = RamFix.scripts(this)
             if (RamFix.suInstalled() && RamFix.hasRoot()) {
                 val ok = RamFix.startWithSu(scripts)
-                log(if (ok) "RAM fix started as root (su). The log shows up within 10 seconds." else "RAM fix: su refused or failed.")
+                say(if (ok) "RAM fix started as root (su). The log shows up within 10 seconds." else "RAM fix: su refused or failed.")
                 main.postDelayed({ refreshRam() }, 12000)
                 return@thread
             }
             val name = runCatching {
                 RamFix.saveToDownloads(this, RamFix.STOP_FILE, RamFix.stopLines)
                 RamFix.saveToDownloads(this, RamFix.START_FILE, RamFix.startLines(scripts))
-            }.getOrElse { log("RAM fix: could not write to Downloads: ${it.message}"); return@thread }
+            }.getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
-                AlertDialog.Builder(this).setTitle("Start it with the Thor's Run Script")
+                refreshRam()
+                MaterialAlertDialogBuilder(this).setTitle("Start it with the Thor's Run Script")
                     .setMessage(
                         "No Magisk root here, so use the Thor's own root runner:\n\n" +
                             "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
                             "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
-                            "3. Come back here: the card says Running within about 15 seconds. View log shows what it does.\n\n" +
-                            "Do this again after every reboot, or tap Start at boot so it starts by itself."
+                            "3. Come back here: the RAM fix row says Running within about 15 seconds. View log shows what it does.\n\n" +
+                            "Do this again after every reboot, or turn on Start RAM fix at boot so it starts by itself."
                     )
                     .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
                     .setNegativeButton("Later", null).show()
@@ -328,7 +592,7 @@ class MainActivity : AppCompatActivity() {
             val scripts = RamFix.scripts(this)
             if (RamFix.suInstalled() && RamFix.hasRoot()) {
                 val ok = if (on) RamFix.startWithSu(scripts) && RamFix.bootWithSu(true) else RamFix.bootWithSu(false)
-                log(
+                say(
                     when {
                         !ok -> "RAM fix: su refused or failed."
                         on -> "RAM fix: started, and starts at every boot from now on."
@@ -341,18 +605,19 @@ class MainActivity : AppCompatActivity() {
             val name = runCatching {
                 if (on) RamFix.saveToDownloads(this, RamFix.BOOT_ON_FILE, RamFix.startLines(scripts, boot = true))
                 else RamFix.saveToDownloads(this, RamFix.BOOT_OFF_FILE, RamFix.bootOffLines)
-            }.getOrElse { log("RAM fix: could not write to Downloads: ${it.message}"); return@thread }
+            }.getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
-                AlertDialog.Builder(this).setTitle(if (on) "Start the RAM fix at every boot" else "Stop starting it at boot")
+                refreshRam()
+                MaterialAlertDialogBuilder(this).setTitle(if (on) "Start the RAM fix at every boot" else "Stop starting it at boot")
                     .setMessage(
                         "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
                             "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n\n" +
                             if (on) "This starts the fix now and adds one line to ${RamFix.BOOT}, the script the Thor runs as root " +
                                 "at boot, so it starts by itself after every reboot. Anything else in that file is kept. " +
-                                "The card shows \"starts at boot\" within about 15 seconds."
+                                "The Start at boot switch turns on within about 15 seconds."
                             else "This removes this app's line from ${RamFix.BOOT} and leaves the rest of the file alone. " +
-                                "The fix keeps running until you stop it or reboot. The card updates the next time the fix runs."
+                                "The fix keeps running until you stop it or reboot. The switch updates the next time the fix runs."
                     )
                     .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
                     .setNegativeButton("Later", null).show()
@@ -363,17 +628,18 @@ class MainActivity : AppCompatActivity() {
     private fun onRamStop() {
         thread {
             if (RamFix.suInstalled() && RamFix.hasRoot()) {
-                log(if (RamFix.stopWithSu()) "RAM fix: stopping (within 30 seconds)." else "RAM fix: su refused or failed.")
+                say(if (RamFix.stopWithSu()) "RAM fix: stopping (within 30 seconds)." else "RAM fix: su refused or failed.")
                 main.postDelayed({ refreshRam() }, 35000)
                 return@thread
             }
             val name = runCatching { RamFix.saveToDownloads(this, RamFix.STOP_FILE, RamFix.stopLines) }
-                .getOrElse { log("RAM fix: could not write to Downloads: ${it.message}"); return@thread }
+                .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             main.post {
-                AlertDialog.Builder(this).setTitle("Stop the RAM fix")
+                refreshRam()
+                MaterialAlertDialogBuilder(this).setTitle("Stop the RAM fix")
                     .setMessage("In Settings > Handheld Settings > Run Script (as Root), pick ${RamFix.DOWNLOAD_DIR}/$name. " +
                         "It stops within 30 seconds." + if (ramBootOn == true) " Start at boot is on, so it starts again " +
-                        "after the next reboot; tap Don't start at boot to change that." else " A reboot also stops it.")
+                        "after the next reboot; turn off Start RAM fix at boot to change that." else " A reboot also stops it.")
                     .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
                     .setNegativeButton("Close", null).show()
             }
@@ -396,11 +662,11 @@ class MainActivity : AppCompatActivity() {
             }
             main.post { text.text = out; scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
         }
-        val dlg = AlertDialog.Builder(this).setTitle("RAM fix log").setView(scroll)
+        val dlg = MaterialAlertDialogBuilder(this).setTitle("RAM fix log").setView(scroll)
             .setPositiveButton("Close", null)
             .setNeutralButton("Refresh", null)
             .show()
-        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { text.text = "Reading…"; load(); refreshRam() }
+        dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener { text.text = "Reading…"; load(); refreshRam() }
         dlg.setOnDismissListener { refreshRam() }
         load()
         refreshRam()
@@ -410,60 +676,43 @@ class MainActivity : AppCompatActivity() {
 
     private val ownerTarget = OwnerFix.DROIDBRIDGE
     private lateinit var ownerStatus: TextView
-    private lateinit var ownerBtn: MaterialButton
 
-    private fun ownerCard(): View {
-        val t = ownerTarget
-        val title = body("${t.name}: fix copied-in files (root)", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
-        ownerStatus = body("Status: checking…", 12.5f).apply { alpha = 0.85f }
-        val details = body("What it does ›", 12.5f).apply { setTextColor(Color.parseColor("#4FC3F7")); setPadding(0, px(4), 0, 0) }
-        val middle = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(4), 0, px(8), 0)
-            addView(title); addView(ownerStatus); addView(details)
-            isClickable = true
-            setOnClickListener { showOwnerInfo() }
-        }
-        ownerBtn = MaterialButton(this).apply { text = "Fix file access"; withIcon(R.drawable.ic_launch); setOnClickListener { onOwnerFix() } }
-        val report = outlined("View result").apply { withIcon(R.drawable.ic_info); setOnClickListener { showOwnerReport() } }
-        val btnW = px((resources.configuration.screenWidthDp * 0.36f).toInt().coerceIn(128, 190))
-        val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            listOf(ownerBtn, report).forEach { addView(it, LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(middle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(right)
-        }
-        return card(row, padV = 10)
+    private fun ownerRow(): View {
+        ownerStatus = support("Checking…")
+        return listRow("owner", leadIcon(R.drawable.ic_build), "${ownerTarget.name} file access", ownerStatus, chevron()) { select("owner") }
     }
 
     private fun ownerInstalled() = runCatching { packageManager.getPackageInfo(ownerTarget.pkg, 0); true }.getOrDefault(false)
 
+    private fun ownerLine() = if (!ownerInstalled()) "${ownerTarget.name} isn't installed"
+        else OwnerFix.summary(OwnerFix.report(this, ownerTarget))
+
     private fun refreshOwner() {
         if (!::ownerStatus.isInitialized) return
-        val installed = ownerInstalled()
-        ownerBtn.isEnabled = installed
-        ownerStatus.text = if (!installed) "${ownerTarget.name} isn't installed."
-        else OwnerFix.summary(OwnerFix.report(this, ownerTarget))
+        ownerStatus.text = ownerLine()
+        if (selected == "owner") refreshDetail()
     }
 
-    private fun showOwnerInfo() {
-        AlertDialog.Builder(this).setTitle("Fix copied-in files")
-            .setMessage(
-                "Files you copy into ${ownerTarget.name}'s folder (Android/data/${ownerTarget.pkg}) with a PC, a file " +
-                    "manager or another app keep the copier as their owner. The launcher can read them but not write " +
-                    "them, so mods can't save their configs: you see \"Permission denied\" in the log, and packs with " +
-                    "FerriteCore crash at Bootstrap.\n\n" +
-                    "This gives every file in that folder back to the launcher, as root:\n" +
-                    "• owner and group set to the launcher's (chown)\n" +
-                    "• read/write turned on for it (chmod)\n" +
-                    "• Android's security labels restored (restorecon)\n\n" +
-                    "It deletes and moves nothing. Run it again whenever you copy more files in. Close the launcher first."
-            )
-            .setPositiveButton("OK", null).show()
+    private fun ownerDetail(box: LinearLayout) {
+        val t = ownerTarget
+        val installed = ownerInstalled()
+        detailTitle(box, "${t.name} file access", if (installed) "Installed" else "Not installed", if (installed) Tone.GOOD else Tone.NEUTRAL, ownerLine())
+        detailButtons(
+            box,
+            filled("Fix file access", R.drawable.ic_build, "owner:fix") { onOwnerFix() }.apply { isEnabled = installed },
+            outlined("View result", R.drawable.ic_article, "owner:result") { showOwnerReport() },
+        )
+        detailSection(
+            box, "What it does",
+            "Files you copy into ${t.name}'s folder (Android/data/${t.pkg}) with a PC, a file manager or another app " +
+                "keep the copier as their owner. The launcher can read them but not write them, so mods can't save " +
+                "their configs: you see \"Permission denied\" in the log, and packs with FerriteCore crash at Bootstrap.\n\n" +
+                "This gives every file in that folder back to the launcher, as root:\n" +
+                "• owner and group set to the launcher's (chown)\n" +
+                "• read/write turned on for it (chmod)\n" +
+                "• Android's security labels restored (restorecon)\n\n" +
+                "It deletes and moves nothing. Close the launcher first, and run it again whenever you copy more files in.",
+        )
     }
 
     private fun onOwnerFix() {
@@ -473,16 +722,16 @@ class MainActivity : AppCompatActivity() {
             if (RamFix.suInstalled() && RamFix.hasRoot()) {
                 log("${t.name} file fix: running as root (su)…")
                 val out = OwnerFix.runWithSu(script, t)
-                log(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "${t.name} file fix: ${it.removePrefix("RESULT: ")}" }
+                say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "${t.name}: ${it.removePrefix("RESULT: ")}" }
                     ?: "${t.name} file fix: su refused or failed.")
                 main.post { refreshOwner(); if (out != null) showOwnerReport() }
                 return@thread
             }
             val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.runFile(t), OwnerFix.lines(script, t)) }
-                .getOrElse { log("${t.name} file fix: could not write to Downloads: ${it.message}"); return@thread }
+                .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             log("${t.name} file fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
-                AlertDialog.Builder(this).setTitle("Run it with the Thor's Run Script")
+                MaterialAlertDialogBuilder(this).setTitle("Run it with the Thor's Run Script")
                     .setMessage(
                         "No Magisk root here, so use the Thor's own root runner:\n\n" +
                             "1. Close ${t.name}.\n" +
@@ -500,9 +749,9 @@ class MainActivity : AppCompatActivity() {
     private fun showOwnerReport() {
         val r = OwnerFix.report(this, ownerTarget)
         val text = body(r ?: "No result yet. Tap Fix file access, and if it uses Run Script, run that first.", 11.5f).apply {
-            typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(px(18), px(8), px(18), px(8))
+            typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(px(24), px(8), px(24), px(8))
         }
-        AlertDialog.Builder(this).setTitle("${ownerTarget.name} file fix")
+        MaterialAlertDialogBuilder(this).setTitle("${ownerTarget.name} file fix")
             .setView(ScrollView(this).apply { addView(text) })
             .setPositiveButton("Close", null).show()
         refreshOwner()
@@ -526,49 +775,55 @@ class MainActivity : AppCompatActivity() {
     private val installs = HashMap<String, DroidDeck.Install?>()
     @Volatile private var working = false
 
-    /** Labels come from this app's own records; enabled state comes from the install scan. */
+    /** Updates each game's row from this app's records and the install scan, and the details if a game is shown. */
     private fun refreshButtons() {
-        val records = File(filesDir, "applied")
         for (r in rows) {
             val scanned = installs.containsKey(r.game.id)
-            val install = installs[r.game.id]
-            val installed = install != null
-            val states = ArrayList<String>()
-            for (pack in r.game.packs) {
-                val btn = r.buttons[pack.kind] ?: continue
+            val installed = installs[r.game.id] != null
+            val states = r.game.packs.map { pack ->
                 val on = isApplied(r.game, pack)
-                val outdated = on && isOutdated(r.game, pack)
-                btn.text = when {
-                    pack.manual != null -> "${pack.short.replaceFirstChar { it.uppercase() }}: how-to"
-                    outdated -> if (pack.kind == Pack.SETTINGS) "Update settings" else "Update ${pack.short}"
-                    pack.kind == Pack.SETTINGS -> if (on) "Revert settings" else "Apply best settings"
-                    on -> "Revert ${pack.short}"
-                    else -> "Apply ${pack.short}"
-                }
-                btn.withIcon(if (outdated) R.drawable.ic_refresh else iconFor(pack, on))
-                // Applying needs the game's install folder in DroidDeck. Reverting stays possible after an
-                // uninstall so changes can always be undone, and a how-to only shows text.
-                btn.isEnabled = !working && (pack.manual != null || installed || (scanned && on))
                 val label = if (pack.kind == Pack.SETTINGS) "Settings" else pack.short.replaceFirstChar { it.uppercase() }
-                states += "$label: " + when {
+                "$label " + when {
                     pack.manual != null -> "in-game"
-                    outdated -> "older version applied"
-                    on -> "applied ✓"
+                    on && isOutdated(r.game, pack) -> "update available"
+                    on -> "applied"
                     else -> if (pack.kind == Pack.SETTINGS) "not applied" else "off"
                 }
             }
-            r.status.text = buildString {
-                append(
-                    when {
-                        !scanned -> "Install: choose DroidDeck's folder to check"
-                        installed -> "Installed ✓ " + install!!.gameDir.substringAfter("/steamapps/common/")
-                        else -> "Not installed in DroidDeck"
-                    }
-                )
-                append("\n").append(states.joinToString(" · "))
+            val install = when {
+                !scanned -> "Not checked"
+                installed -> "Installed"
+                else -> "Not installed"
             }
-            r.status.alpha = if (scanned && !installed) 0.55f else 0.8f
+            r.status.text = (listOf(install) + states).joinToString(" · ")
         }
+        if (games.any { it.id == selected }) refreshDetail()
+    }
+
+    /** Button label for [pack]: what tapping it does next. */
+    private fun packLabel(g: Game, pack: Pack): String {
+        val on = isApplied(g, pack)
+        return when {
+            pack.manual != null -> "${pack.short.replaceFirstChar { it.uppercase() }}: how-to"
+            on && isOutdated(g, pack) -> if (pack.kind == Pack.SETTINGS) "Update settings" else "Update ${pack.short}"
+            pack.kind == Pack.SETTINGS -> if (on) "Revert best settings" else "Apply best settings"
+            on -> "Revert ${pack.short}"
+            else -> "Apply ${pack.short}"
+        }
+    }
+
+    private fun packIcon(g: Game, pack: Pack): Int {
+        val on = isApplied(g, pack)
+        return if (on && pack.manual == null && isOutdated(g, pack)) R.drawable.ic_refresh else iconFor(pack, on)
+    }
+
+    /**
+     * Applying needs the game's install folder in DroidDeck. Reverting stays possible after an uninstall so
+     * changes can always be undone, and a how-to only shows text.
+     */
+    private fun packEnabled(g: Game, pack: Pack): Boolean {
+        val scanned = installs.containsKey(g.id)
+        return !working && (pack.manual != null || installs[g.id] != null || (scanned && isApplied(g, pack)))
     }
 
     /**
@@ -614,7 +869,8 @@ class MainActivity : AppCompatActivity() {
     private fun requestAccess() {
         val d = DroidDeck.detect(this).firstOrNull()
         if (d == null) {
-            accessText.text = "DroidDeck isn't installed. Install it and set up its Linux runtime first."
+            accessText.text = "DroidDeck isn't installed"
+            setBanner("DroidDeck isn't installed. Install it and set up its Linux runtime to use the game settings.", null)
             return
         }
         dd = d
@@ -622,8 +878,13 @@ class MainActivity : AppCompatActivity() {
         if (saved != null && hasPersistedGrant(saved)) {
             connect(d, saved); return
         }
-        accessText.text = "No access yet. Tap Choose DroidDeck folder."
-        AlertDialog.Builder(this)
+        accessText.text = "Not connected to DroidDeck"
+        setBanner("Connect DroidDeck's folder to check installs and change game settings. No root needed.")
+    }
+
+    /** Explains the folder grant, then opens the picker on DroidDeck's folder. */
+    private fun explainAndPick(d: DroidDeck) {
+        MaterialAlertDialogBuilder(this)
             .setTitle("Choose DroidDeck's folder")
             .setMessage(
                 "This app reads and changes DroidDeck's settings through Android's file picker. No root is needed.\n\n" +
@@ -644,7 +905,7 @@ class MainActivity : AppCompatActivity() {
         if (connected && lib != null) {
             val docId = if (lib.startsWith("/storage/emulated/0")) "primary:" + lib.removePrefix("/storage/emulated/0").trimStart('/')
             else lib.removePrefix("/storage/").substringBefore('/') + ":" + lib.removePrefix("/storage/").substringAfter('/', "")
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this)
                 .setTitle("Grant a Steam library folder")
                 .setMessage("DroidDeck has a Steam library at:\n\n$lib\n\nIn the picker, open that folder, then tap \"Use this folder\" and \"Allow\".")
                 .setPositiveButton("Open picker") { _, _ ->
@@ -652,6 +913,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
+        } else if (!connected) {
+            explainAndPick(d)
         } else {
             pickFolder.launch(d.providerRoot)
         }
@@ -675,7 +938,7 @@ class MainActivity : AppCompatActivity() {
                 accessPrefs.edit().putStringSet("libraries", libs).apply()
                 connect(d, Uri.parse(accessPrefs.getString("tree:${d.pkg}", null)!!))
             }
-            else -> AlertDialog.Builder(this)
+            else -> MaterialAlertDialogBuilder(this)
                 .setTitle("That's not DroidDeck's folder")
                 .setMessage("Pick the folder called \"DroidDeck\" (from the picker's ☰ menu) itself, not a folder inside it or somewhere else.")
                 .setPositiveButton("Try again") { _, _ -> pickFolder.launch(d.providerRoot) }
@@ -698,8 +961,8 @@ class MainActivity : AppCompatActivity() {
             if (!Storage.isDir(d.files)) {
                 main.post {
                     connected = false
-                    accessText.text = "Access was granted, but DroidDeck's files folder can't be read. Tap Choose DroidDeck folder and pick the \"DroidDeck\" folder itself."
-                    grantBtn.text = "Choose DroidDeck folder"
+                    accessText.text = "DroidDeck's folder can't be read"
+                    setBanner("Access was granted, but DroidDeck's files folder can't be read. Choose the folder called \"DroidDeck\" itself.")
                 }
                 return@thread
             }
@@ -710,16 +973,18 @@ class MainActivity : AppCompatActivity() {
             main.post {
                 dd = d; connected = true
                 missingLibraries = external - granted.toSet()
-                grantBtn.text = if (missingLibraries.isEmpty()) "Change folder" else "Grant library folder"
-                accessText.text = "Access: DroidDeck ${d.versionName ?: ""} folder (no root)\nChecking which games are installed…"
+                setBanner(null)
+                accessText.text = "DroidDeck ${d.versionName ?: ""} · no root · checking installs…"
             }
             scanInstalls(d)
             main.post {
                 val n = installs.values.count { it != null }
-                accessText.text = buildString {
-                    append("Access: DroidDeck ${d.versionName ?: ""} folder (no root) · $n of ${games.size} games found")
-                    if (missingLibraries.isNotEmpty()) append("\nDroidDeck also has a Steam library at ${missingLibraries.first()}. Tap Grant library folder so games there are found too.")
-                }
+                accessText.text = "DroidDeck ${d.versionName ?: ""} · no root · $n of ${games.size} games found"
+                setBanner(
+                    missingLibraries.firstOrNull()?.let { "DroidDeck also has a Steam library at $it. Grant that folder so games there are found too." },
+                    "Grant folder",
+                )
+                games.firstOrNull { it.id == selected }?.let { loadState(it) }
             }
             loadArtFromDroidDeck(d)
         }
@@ -740,7 +1005,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun showArt(r: Row, bmp: android.graphics.Bitmap) = main.post {
         artShown += r.game.steamAppId
+        artBitmaps[r.game.steamAppId] = bmp
         r.art.setImageBitmap(bmp); r.art.visibility = View.VISIBLE
+        if (selected == r.game.id) refreshDetail()
     }
 
     /** Cover art: cached copy first, then Steam's public CDN. Needs no root, so it runs at startup. */
@@ -765,7 +1032,7 @@ class MainActivity : AppCompatActivity() {
     private fun requireReady(): DroidDeck? {
         val d = dd
         if (!connected || d == null) {
-            AlertDialog.Builder(this).setMessage("Tap Choose DroidDeck folder first so the app can reach DroidDeck's settings.")
+            MaterialAlertDialogBuilder(this).setMessage("Choose DroidDeck's folder first (the folder button at the top), so the app can reach DroidDeck's settings.")
                 .setPositiveButton("OK", null).show()
             return null
         }
@@ -776,19 +1043,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun onPack(g: Game, pack: Pack) {
         if (pack.manual != null) {
-            AlertDialog.Builder(this).setTitle("${g.name}: ${pack.name}").setMessage(pack.manual)
+            MaterialAlertDialogBuilder(this).setTitle("${g.name}: ${pack.name}").setMessage(pack.manual)
                 .setPositiveButton("OK", null).show()
             return
         }
         val d = requireReady() ?: return
         if (isApplied(g, pack) && isOutdated(g, pack)) {
             // A newer profile is bundled: re-applying reverts the old one first, then applies the new one.
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this)
                 .setTitle("Update ${pack.short} for ${g.name}?")
                 .setMessage("This version of the app has a newer ${pack.name.lowercase()} profile. Updating puts back what the " +
                     "old one changed, then applies the new one.\n\n" + describe(pack) + "\n\n$CLOSE_FIRST")
-                .setPositiveButton("Update") { _, _ -> run(d) { it.apply(g, pack) } }
-                .setNegativeButton("Revert instead") { _, _ -> run(d) { it.revert(g, pack) } }
+                .setPositiveButton("Update") { _, _ -> run(d, g) { it.apply(g, pack) } }
+                .setNegativeButton("Revert instead") { _, _ -> run(d, g) { it.revert(g, pack) } }
                 .setNeutralButton("Force stop DroidDeck") { _, _ ->
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${d.pkg}")))
                 }
@@ -797,12 +1064,12 @@ class MainActivity : AppCompatActivity() {
             "Revert ${pack.short} for ${g.name}?",
             "Puts back exactly what this app changed for ${pack.name}.\n\n$CLOSE_FIRST",
             "Revert", d,
-        ) { run(d) { it.revert(g, pack) } }
+        ) { run(d, g) { it.revert(g, pack) } }
         else confirm(
             if (pack.kind == Pack.SETTINGS) "Apply the best settings for ${g.name}?" else "${pack.name} for ${g.name}?",
             describe(pack) + "\n\n$CLOSE_FIRST\n\nYour files are backed up, and tapping again reverts everything.",
             "Apply", d,
-        ) { run(d) { it.apply(g, pack) } }
+        ) { run(d, g) { it.apply(g, pack) } }
     }
 
     private fun describe(p: Pack) = buildString {
@@ -815,7 +1082,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirm(title: String, msg: String, ok: String, d: DroidDeck, action: () -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(msg)
             .setPositiveButton(ok) { _, _ -> action() }
             .setNegativeButton("Cancel", null)
             // Without root this app can't close DroidDeck itself; Android's App info page can.
@@ -831,41 +1098,21 @@ class MainActivity : AppCompatActivity() {
             "then come back here."
     }
 
-    private fun run(d: DroidDeck, action: (Applier) -> Unit) {
+    private fun run(d: DroidDeck, g: Game, action: (Applier) -> Unit) {
         logText.text = ""
         busy(true)
         thread {
+            var failed = false
             try {
                 action(applier(d))
             } catch (e: Exception) {
+                failed = true
                 log("ERROR: ${e.message}")
             } finally {
-                busy(false); main.post { refreshButtons() }
+                busy(false)
+                say(if (failed) "${g.name}: something went wrong. Open the log for details." else "${g.name}: done")
+                main.post { refreshButtons(); loadState(g) }
             }
-        }
-    }
-
-    private fun showDetails(g: Game) {
-        val text = body("", 13.5f).apply { setPadding(px(22), px(8), px(22), px(8)); setTextIsSelectable(true) }
-        val base = buildString {
-            append("Steam app ${g.steamAppId}\n${g.summary}\n\n")
-            append("BEST SETTINGS\n").append(describe(g.settings))
-            (listOfNotNull(g.ui) + g.extras).forEach { append("\n\n${it.name.uppercase()}\n").append(it.manual ?: describe(it)) }
-            append("\n\nNOTES\n").append(g.notes.joinToString("\n\n") { "• $it" })
-        }
-        text.text = base + "\n\nCURRENT STATE\nReading…"
-        AlertDialog.Builder(this).setTitle(g.name)
-            .setView(ScrollView(this).apply { addView(text) })
-            .setPositiveButton("Close", null).show()
-        val d = dd
-        if (!connected || d == null) {
-            text.text = base + "\n\nCURRENT STATE\nChoose DroidDeck's folder to read its current settings."
-            return
-        }
-        val scan = scanReports[g.id]?.let { "\n\nINSTALL CHECK\n$it" }.orEmpty()
-        thread {
-            val s = runCatching { applier(d).status(g) }.getOrElse { "Could not read status: ${it.message}" }
-            main.post { text.text = base + scan + "\n\nCURRENT STATE\n" + s }
         }
     }
 

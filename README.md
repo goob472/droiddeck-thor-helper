@@ -25,7 +25,7 @@ time you open this app, it asks you to pick that folder: in the picker, open the
   with a **Force stop DroidDeck** shortcut to Android's App info page. If Steam is running when you apply,
   it can rewrite its config on exit and undo the change.
 
-Each game's **Details** page shows an install check: every Steam library looked at and why the game was or
+Each game's details show an install check: every Steam library looked at and why the game was or
 wasn't found there (missing appmanifest, missing install folder, or missing executable).
 
 ## What it changes
@@ -45,11 +45,20 @@ A game's buttons are greyed out until its install is found inside DroidDeck: Ste
 `appmanifest_<appid>.acf`, the folder under `steamapps/common`, and the game's executable in it.
 Revert stays available if a game is uninstalled after applying.
 
+## Layout
+
+The app follows Material 3 and is laid out like Android's Settings: grouped rows (**Thor fixes**, then
+**DroidDeck games**) with a status line and a switch or chevron. In landscape on the Thor's main screen, the selected
+row's details and buttons sit in a pane on the right. On a narrow screen (portrait, or the bottom screen) they open
+in a bottom sheet. Everything is reachable with the D-pad, and the focused row has a clear outline. Until DroidDeck's
+folder is granted, a banner at the top asks for it. The top bar has **Open DroidDeck**, **Choose DroidDeck
+folder** and **Log**. The icon is an adaptive icon, including a monochrome version for Android 13 themed icons.
+
 ## The game list
 
-Each game is a card: cover art (Steam's 600x900 library capsule from its public CDN, cached on the
-device, with DroidDeck's local Steam cache as the offline fallback) and title on
-the left, two buttons on the right:
+Each game row shows its cover art (Steam's 600x900 library capsule from its public CDN, cached on the
+device, with DroidDeck's local Steam cache as the offline fallback), its install state and what is applied.
+Its details have one button per pack:
 
 * **Apply best settings / Revert settings**: the compatibility and performance profile below.
 * **Apply UI mod / Revert UI mod**: makes the game's UI larger and easier to read on the Thor's
@@ -57,7 +66,7 @@ the left, two buttons on the right:
 * **Apply controller fix / Revert controller fix** (Dead Rising games): installs a community fix mod
   from its author's official GitHub release, after checking its SHA-256.
 
-Tap a game's title for the full list of changes, notes, and what DroidDeck currently has for it.
+The details also list every change, the notes, the install check and what DroidDeck currently has for the game.
 
 | Game | UI mod |
 | --- | --- |
@@ -104,7 +113,7 @@ Glacier 2, Direct3D 12 only (VKD3D-Proton), no Denuvo.
   a startup crash under Proton (DroidDeck #1293). `VKD3D_FRAME_RATE=30`
   caps the frame rate; in-game V-Sync and system fps limits should stay off (camera judder on Steam Deck).
 * Against stutter: `TextureResolution` and `ShadowQuality` lowered in the registry, a 4 GB Mesa shader cache, and
-  in-game advice for settings with no known registry name. **Details** lists the game's registry values.
+  in-game advice for settings with no known registry name. The details list the game's registry values.
 * FEX: Performance + TSO.
 * Render scale is set to 75% through the `SuperSampling` registry value in the prefix's `user.reg`.
   Only values the game already wrote are changed, keeping their type.
@@ -136,7 +145,7 @@ Forge engine, 32-bit Direct3D 9 through DXVK.
 * Speed: FEX Performance without TSO, `ZINK_DESCRIPTORS=auto`, `ZINK_DEBUG` unset, threaded GL and no vsync wait.
 * Screen fill is set in the game: Settings > PC Settings > Screen Size > Fullscreen A.
 * Resets `game.cfg` in the game folder once, in case it holds a wrong button map (revert restores it). Saves are
-  not touched. **Details** shows the current `game.cfg` and the layout Steam has selected.
+  not touched. The details show the current `game.cfg` and the layout Steam has selected.
 
 ## RAM fix (root): loading-screen kills on the AYN Thor
 
@@ -145,7 +154,7 @@ free. The GPU asks for memory faster than Android can clear its file cache, and 
 switched off until pressure has already started. See
 [DroidDeck #3324](https://github.com/Droid-Deck/DroidDeck/issues/3324).
 
-The **RAM fix** card runs that issue's script (AYNRAMSCRIPT v7.2, MIT, unchanged in
+The **RAM fix** row runs that issue's script (AYNRAMSCRIPT v7.2, MIT, unchanged in
 `app/src/main/assets/ramfix/`) as root while DroidDeck is open. It drops clean file cache before it piles up
 and switches the parked RAM on when DroidDeck starts. A reboot stops it.
 
@@ -157,7 +166,7 @@ and switches the parked RAM on when DroidDeck starts. A reboot stops it.
   AYN's root service runs at every boot. It's added only once, and anything else in that file is kept. **Don't start at boot**
   removes only that line (`sed -i /ddh_ramfix.sh/d`).
 * **Log:** `ddh_ramfix.sh` copies the script's log every 10 s into the app's own folder and
-  `Download/ThorFixer/ramfix_log.txt`. The card shows whether it is running, and **View log** shows the
+  `Download/ThorFixer/ramfix_log.txt`. The row shows whether it is running, and **View log** shows the
   latest lines.
 
 ## DroidBridge Launcher file access fix (root)
