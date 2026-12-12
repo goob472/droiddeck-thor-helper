@@ -154,9 +154,18 @@ free. The GPU asks for memory faster than Android can clear its file cache, and 
 switched off until pressure has already started. See
 [DroidDeck #3324](https://github.com/Droid-Deck/DroidDeck/issues/3324).
 
-The **RAM fix** row runs that issue's script (AYNRAMSCRIPT v7.2, MIT, unchanged in
-`app/src/main/assets/ramfix/`) as root while DroidDeck is open. It drops clean file cache before it piles up
-and switches the parked RAM on when DroidDeck starts. A reboot stops it.
+The **RAM fix** row runs that issue's script, [AynRamScript](https://github.com/asa07-salihg/AynRamScript) 9.0
+(MIT; `dropcache_body.sh` and `dropcache_tuning.sh` from its `auto` package, unchanged in `app/src/main/assets/ramfix/`).
+It runs as root, in plus mode, while DroidDeck (or DroidBridge Launcher, when installed) is open:
+
+* It drops clean file cache before it piles up, with limits for the device's RAM size (8, 12 or 16 GB).
+* It switches the parked RAM on in the zone the GPU can use.
+* It gives that RAM back about 30 s after the game closes, or when stopped, so Qualcomm's power saving can park it
+  again during sleep.
+
+ThorFixer writes its `dropcache.conf`: the apps to watch, plus `NOTIFY=off`, since ThorFixer shows the state instead of
+AynRamScript's own notification. Starting stops any copy that's already running first, like AynRamScript's own start
+does. Stop also sends TERM, so it doesn't wait out a 30 s idle check. A reboot stops it.
 
 * **With Magisk `su`:** Start and Stop run it directly.
 * **Without:** the app writes `Download/ThorFixer/ddh_ramfix_start.sh` (and `_stop.sh`). Run it from

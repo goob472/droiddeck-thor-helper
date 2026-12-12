@@ -9,7 +9,7 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**
- * The AYN Thor RAM fix from DroidDeck issue #3324: AYNRAMSCRIPT's dropcache_body.sh (v7.2, MIT) keeps
+ * The AYN Thor RAM fix from DroidDeck issue #3324: AynRamScript's dropcache_body.sh (9.0, MIT) keeps
  * the page cache small while DroidDeck runs and switches Qualcomm's parked RAM on first, so a GPU
  * allocation burst on a loading screen doesn't stall memory long enough for lmkd to kill DroidDeck.
  *
@@ -35,15 +35,31 @@ object RamFix {
     const val DOWNLOAD_DIR = "Download/ThorFixer"
     private const val PIECE = 76
 
-    data class Scripts(val body: String, val wrapper: String)
+    const val TUNING = "$TMP/dropcache_tuning.sh"
+    const val CONF = "$TMP/dropcache.conf"
+
+    /** AynRamScript's engine and tuning, ThorFixer's wrapper, and the dropcache.conf it writes. */
+    data class Scripts(val body: String, val wrapper: String, val tuning: String, val conf: String)
+
+    /** Apps the script watches: DroidDeck, and DroidBridge Launcher when it's installed. */
+    fun apps(ctx: Context): List<String> =
+        listOf("com.droiddeck.launcher") + listOfNotNull(OwnerFix.findInstalled(ctx, OwnerFix.DROIDBRIDGE)?.pkg)
+
+    /**
+     * dropcache.conf: the apps to watch, and no notification of its own (that needs AynRamScript's
+     * window program, which ThorFixer doesn't ship; ThorFixer shows the state instead).
+     */
+    fun conf(apps: List<String>) = "# Written by ThorFixer.\nAPPS=${apps.joinToString(",")}\nNOTIFY=off\n"
 
     fun scripts(ctx: Context) = Scripts(
         ctx.assets.open("ramfix/dropcache_body.sh").bufferedReader().readText(),
         ctx.assets.open("ramfix/ddh_ramfix.sh").bufferedReader().readText(),
+        ctx.assets.open("ramfix/dropcache_tuning.sh").bufferedReader().readText(),
+        conf(apps(ctx)),
     )
 
     private fun hash(s: Scripts) = MessageDigest.getInstance("SHA-256")
-        .digest((s.body + "\u0000" + s.wrapper).toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
+        .digest(listOf(s.body, s.wrapper, s.tuning, s.conf).joinToString("\u0000").toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
 
     /**
      * Lines for AYN's Run Script: each one a complete, short command. With [boot], the start line is
@@ -58,9 +74,13 @@ object RamFix {
             }
         pieces("b", s.body)
         pieces("w", s.wrapper)
+        pieces("t", s.tuning)
+        pieces("c", s.conf)
         if (boot) pieces("x", "\n$BOOT_LINE\n")
         out += "cat $dir/b* | base64 -d > $BODY"
         out += "cat $dir/w* | base64 -d > $WRAPPER"
+        out += "cat $dir/t* | base64 -d > $TUNING"
+        out += "cat $dir/c* | base64 -d > $CONF"
         if (boot) out += "grep -q ddh_ramfix.sh $BOOT || cat $dir/x* | base64 -d >> $BOOT"
         out += "sh $WRAPPER > /dev/null 2>&1 &"
         return out
@@ -97,10 +117,13 @@ object RamFix {
     fun startWithSu(s: Scripts): Boolean {
         su("cat > $BODY", s.body) ?: return false
         su("cat > $WRAPPER", s.wrapper) ?: return false
+        su("cat > $TUNING", s.tuning) ?: return false
+        su("cat > $CONF", s.conf) ?: return false
         return su("setsid sh $WRAPPER < /dev/null > /dev/null 2>&1 &") != null
     }
 
-    fun stopWithSu() = su("touch $STOP") != null
+    /** Stops it now, the way AynRamScript's own stop does: the stop file, then TERM so it needn't wait out a 30 s sleep. */
+    fun stopWithSu() = su("touch $STOP; p=\$(cat $TMP/dropcache.lock/pid 2>/dev/null); [ -n \"\$p\" ] && kill -TERM \$p && pkill -P \$p sleep; true") != null
 
     fun bootWithSu(on: Boolean): Boolean = if (on) {
         su("grep -q ddh_ramfix.sh $BOOT 2>/dev/null || cat >> $BOOT", "\n$BOOT_LINE\n") != null

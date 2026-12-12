@@ -11,11 +11,16 @@ class RamFixTest {
     private val scripts = RamFix.Scripts(
         File("src/main/assets/ramfix/dropcache_body.sh").readText(),
         File("src/main/assets/ramfix/ddh_ramfix.sh").readText(),
+        File("src/main/assets/ramfix/dropcache_tuning.sh").readText(),
+        RamFix.conf(listOf("com.droiddeck.launcher", "ca.dnamobile.droidbridgelauncher")),
     )
 
-    @Test fun bundledScriptIsTheIssuesV72Unchanged() {
-        val sha = MessageDigest.getInstance("SHA-256").digest(scripts.body.toByteArray()).joinToString("") { "%02x".format(it) }
-        assertEquals("b4d416485a6f666419482673b1f9feb7b2a50001cbc3867cb2b25844cbd88283", sha)
+    /** AynRamScript 9.0's auto package, unchanged (asa07-salihg/AynRamScript, auto/AYNRAMSCRIPT). */
+    @Test fun bundledScriptIsAynRamScript90Unchanged() {
+        fun sha(t: String) = MessageDigest.getInstance("SHA-256").digest(t.toByteArray()).joinToString("") { "%02x".format(it) }
+        assertEquals("9bb48c3f3d37f1ca8a459f5499b1b253280b19145c5ce4698a7d3bf6a7717d1e", sha(scripts.body))
+        assertEquals("ee60071204124093e0088ea3bc6af75d75ed09775ef0832e6c632b3660a378b4", sha(scripts.tuning))
+        assertTrue(scripts.body.contains("VERSION=9.0"))
         assertTrue(File("src/main/assets/ramfix/LICENSE-AYNRAMSCRIPT.txt").readText().contains("MIT License"))
     }
 
@@ -31,6 +36,15 @@ class RamFixTest {
             .let { String(Base64.getDecoder().decode(it)) }
         assertEquals(scripts.body, rebuild("b"))
         assertEquals(scripts.wrapper, rebuild("w"))
+        assertEquals(scripts.tuning, rebuild("t"))
+        assertEquals(scripts.conf, rebuild("c"))
+        assertTrue(lines.contains(lines.first().removePrefix("mkdir -p ").let { "cat $it/c* | base64 -d > /data/local/tmp/dropcache.conf" }))
+    }
+
+    /** The conf passes AynRamScript's own checks: only APPS and NOTIFY, plain package names. */
+    @Test fun confIsWhatTheScriptAccepts() {
+        assertEquals("# Written by ThorFixer.\nAPPS=com.droiddeck.launcher,ca.dnamobile.droidbridgelauncher\nNOTIFY=off\n", scripts.conf)
+        assertTrue(scripts.body.contains("NOTIFY)       case \$value in on|off)"))
     }
 
     @Test fun bootLinesAddOneLineAndCanTakeItOut() {

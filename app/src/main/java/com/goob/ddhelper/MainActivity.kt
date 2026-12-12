@@ -564,12 +564,14 @@ class MainActivity : AppCompatActivity() {
             "On the AYN Thor, DroidDeck can be killed by Android's memory guard (lmkd) on loading screens even with " +
                 "RAM free: the GPU asks for memory faster than Android can clear its file cache, and Qualcomm keeps " +
                 "2–3 GB of RAM switched off until pressure has already started (DroidDeck issue #3324).\n\n" +
-                "This runs that issue's script (AYNRAMSCRIPT v7.2, MIT licence) as root while DroidDeck is open:\n" +
-                "• it drops clean file cache before it piles up (only when it would free something)\n" +
-                "• it switches the parked RAM on when DroidDeck starts\n\n" +
+                "This runs that issue's script, AynRamScript 9.0 (MIT licence), as root while ${RamFix.apps(this).joinToString(" or ") { if (it.startsWith("ca.dnamobile")) "DroidBridge" else "DroidDeck" }} is open:\n" +
+                "• it drops clean file cache before it piles up (only when it would free something), with limits that " +
+                "fit how much RAM the Thor has (8, 12 or 16 GB)\n" +
+                "• it switches the parked RAM on as memory the GPU can use (plus mode), and gives it back about 30 s " +
+                "after the game closes, or when you stop it, so the power saving can park it again during sleep\n\n" +
                 "It changes no settings and writes only its log. It keeps running when this app is closed. A reboot " +
                 "stops it and undoes everything, unless Start at boot is on: that adds one line to /data/boot_start.sh, " +
-                "which the Thor runs as root at boot. Tested by its author for 1 h 48 min of play on a 16 GB Thor with no kill.",
+                "which the Thor runs as root at boot. Starting it again replaces a copy that's already running.",
         )
     }
 

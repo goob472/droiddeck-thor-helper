@@ -1,7 +1,8 @@
 #!/system/bin/sh
-# ThorFixer RAM fix. Starts AYNRAMSCRIPT's dropcache_body.sh (v7.2, MIT, see
-# LICENSE-AYNRAMSCRIPT.txt) with parked RAM switched on, then copies its log every 10 s to places
-# the helper app and a file manager can read. Runs as root until the script stops or a reboot.
+# ThorFixer RAM fix. Starts AynRamScript's dropcache_body.sh (9.0, MIT, see LICENSE-AYNRAMSCRIPT.txt;
+# https://github.com/asa07-salihg/AynRamScript) in plus mode, with its dropcache_tuning.sh and the
+# dropcache.conf ThorFixer writes (the apps to watch; NOTIFY=off, ThorFixer is the UI). Then it copies
+# its log every 10 s to places the helper app and a file manager can read. Runs as root until the script stops or a reboot.
 # With start at boot on, /data/boot_start.sh (run as root by AYN's pservice at boot) starts it.
 T=/data/local/tmp
 L=$T/dropcache_log.txt
@@ -12,10 +13,27 @@ APP=/data/data/com.goob.ddhelper
 OUT=$APP/files/ramfix
 DL=/data/media/0/Download/ThorFixer
 
+running() {
+  p=
+  [ -r "$LOCK/pid" ] && read -r p < "$LOCK/pid"
+  [ -n "$p" ] && grep -q dropcache_body "/proc/$p/cmdline" 2>/dev/null
+}
+
 rm -rf $T/ddh
+chmod 644 $T/dropcache_body.sh $T/dropcache_tuning.sh $T/dropcache.conf $T/ddh_ramfix.sh 2>/dev/null
+# A copy that is already running (an older version, or AynRamScript's own) would make the new one
+# stop with "already running", so it is stopped first, the way AynRamScript's own start does it.
+if running; then
+  old=$p
+  : > "$STOP"
+  kill -TERM "$old" 2>/dev/null
+  pkill -P "$old" sleep 2>/dev/null
+  w=0
+  while running && [ "$p" = "$old" ] && [ $w -lt 40 ]; do sleep 1; w=$((w + 1)); done
+fi
 rm -f "$STOP"
-chmod 644 $T/dropcache_body.sh $T/ddh_ramfix.sh 2>/dev/null
-ONLINE_MOVABLE=1 sh $T/dropcache_body.sh > /dev/null 2>&1 &
+sh $T/dropcache_body.sh plus > /dev/null 2>&1 &
+sleep 2
 
 uid=
 # At boot the app's folder and Download stay locked until the device is first unlocked, so this
@@ -26,12 +44,6 @@ prepare() {
   mkdir -p "$OUT" "$DL" 2>/dev/null || return 1
   [ -n "$uid" ] && chown "$uid:$uid" "$OUT" 2>/dev/null
   chmod 755 "$OUT" 2>/dev/null
-}
-
-running() {
-  p=
-  [ -r "$LOCK/pid" ] && read -r p < "$LOCK/pid"
-  [ -n "$p" ] && grep -q dropcache_body "/proc/$p/cmdline" 2>/dev/null
 }
 
 # Writes stdin to $1 in one step, readable by everyone.
