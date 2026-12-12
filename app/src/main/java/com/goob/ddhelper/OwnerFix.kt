@@ -15,9 +15,30 @@ import java.util.Base64
  * otherwise through the Thor's Run Script (as Root), which takes one short line at a time.
  */
 object OwnerFix {
-    data class Target(val pkg: String, val name: String)
+    /** [family]: package prefix the developer's other builds share; [label]: launcher name to match as a last resort. */
+    data class Target(val pkg: String, val name: String, val family: String = pkg, val label: String = "")
 
-    val DROIDBRIDGE = Target("ca.dnamobile.droidbridgelauncher", "DroidBridge Launcher")
+    val DROIDBRIDGE = Target("ca.dnamobile.droidbridgelauncher", "DroidBridge Launcher", "ca.dnamobile.droidbridge", "DroidBridge Launcher")
+
+    /**
+     * The installed copy of [base], or null. Besides the store package name this accepts the developer's other
+     * builds (".debug", ".obfdebug" and the like, any package starting with [Target.family]) and an app whose
+     * name contains [Target.label]. Needs QUERY_ALL_PACKAGES to see every installed app.
+     */
+    fun findInstalled(ctx: Context, base: Target): Target? {
+        val pm = ctx.packageManager
+        if (runCatching { pm.getPackageInfo(base.pkg, 0) }.isSuccess) return base
+        val apps = runCatching {
+            pm.getInstalledApplications(0).map { it.packageName to it.loadLabel(pm).toString() }
+        }.getOrDefault(emptyList())
+        return pick(apps, base)?.let { base.copy(pkg = it) }
+    }
+
+    /** [apps] are (package, label) pairs: an exact package first, then a variant of it, then a label match. */
+    fun pick(apps: List<Pair<String, String>>, base: Target): String? =
+        apps.firstOrNull { it.first == base.pkg }?.first
+            ?: apps.firstOrNull { it.first.startsWith(base.family) }?.first
+            ?: apps.firstOrNull { base.label.isNotEmpty() && it.second.contains(base.label, ignoreCase = true) }?.first
 
     const val SCRIPT = "${RamFix.TMP}/tfx_owner.sh"
     private const val PIECE = 76

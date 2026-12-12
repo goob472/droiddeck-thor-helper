@@ -30,6 +30,16 @@ class OwnerFixTest {
         assertTrue(!script.contains("\r"))
     }
 
+    /** Store build, the developer's other builds, and a launcher label; unrelated apps named DroidBridge are ignored. */
+    @Test fun findsDroidBridgeUnderOtherPackageNames() {
+        fun pick(vararg apps: Pair<String, String>) = OwnerFix.pick(apps.toList(), t)
+        assertEquals("ca.dnamobile.droidbridgelauncher", pick("x.y" to "Other", "ca.dnamobile.droidbridgelauncher" to "DroidBridge Launcher"))
+        assertEquals("ca.dnamobile.droidbridgelauncher.debug", pick("ca.dnamobile.droidbridgelauncher.debug" to "DroidBridge Launcher Debug"))
+        assertEquals("ca.dnamobile.droidbridgelauncher.obfdebug", pick("ca.dnamobile.droidbridgelauncher.obfdebug" to "DBL"))
+        assertEquals("com.example.dbl", pick("com.example.dbl" to "DroidBridge Launcher (fork)"))
+        assertEquals(null, pick("com.zephyr.droidbridge" to "DroidBridge", "net.kdt.pojavlaunch" to "PojavLauncher"))
+    }
+
     @Test fun summaryShowsTheResultLine() {
         val r = "12-11 10:00:01 file access fix for x (uid=0)\napp owner: 10158:1078\nRESULT: done. 12 item(s) given back to the app; everything in the folder is now its own.\n"
         assertEquals("Last run 12-11 10:00:01: done. 12 item(s) given back to the app; everything in the folder is now its own.", OwnerFix.summary(r))

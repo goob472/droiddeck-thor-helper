@@ -4,6 +4,11 @@
     <!-- Cover art comes from Steam's public image CDN. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Finds the launchers the file access fix repairs under any package name their builds use (store,
+         debug, forks). Granted at install for a sideloaded app; this app isn't on Google Play. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
+        xmlns:tools="http://schemas.android.com/tools" tools:ignore="QueryAllPackagesPermission" />
+
     <!-- DroidDeck ships under several package names (see tools/release/variants.txt upstream). -->
     <queries>
         <package android:name="com.droiddeck.launcher" />

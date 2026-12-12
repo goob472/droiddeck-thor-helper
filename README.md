@@ -182,6 +182,11 @@ the copier as their owner. The launcher can read them but not write them, so mod
 * `chmod -R u+rwX,g+rwX`,
 * `restorecon -R` to put back the SELinux labels.
 
+DroidBridge is found under any package name its builds use (the store's `ca.dnamobile.droidbridgelauncher`, the
+developer's `.debug` / `.obfdebug` builds, or an app named "DroidBridge Launcher"), using Android's
+`QUERY_ALL_PACKAGES` permission (granted at install for a sideloaded app). The details show which package it found,
+and the button stays usable even if nothing is found, because the root script checks again itself.
+
 It deletes and moves nothing. Run it again after copying more files in. With Magisk `su` it runs directly.
 Without, the app writes `Download/ThorFixer/tfx_fix_droidbridgelauncher.sh` for **Settings > Handheld Settings >
 Run Script (as Root)**, built the same way as the RAM fix's script. The result (which items it changed) is shown under

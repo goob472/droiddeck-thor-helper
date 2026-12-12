@@ -674,7 +674,9 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- launcher file access fix (root) ----------
 
-    private val ownerTarget = OwnerFix.DROIDBRIDGE
+    /** DroidBridge as found on this device (its package can differ between builds); the store id until found. */
+    private var ownerFound: OwnerFix.Target? = null
+    private val ownerTarget get() = ownerFound ?: OwnerFix.DROIDBRIDGE
     private lateinit var ownerStatus: TextView
 
     private fun ownerRow(): View {
@@ -682,9 +684,12 @@ class MainActivity : AppCompatActivity() {
         return listRow("owner", leadIcon(R.drawable.ic_build), "${ownerTarget.name} file access", ownerStatus, chevron()) { select("owner") }
     }
 
-    private fun ownerInstalled() = runCatching { packageManager.getPackageInfo(ownerTarget.pkg, 0); true }.getOrDefault(false)
+    private fun ownerInstalled(): Boolean {
+        ownerFound = OwnerFix.findInstalled(this, OwnerFix.DROIDBRIDGE)
+        return ownerFound != null
+    }
 
-    private fun ownerLine() = if (!ownerInstalled()) "${ownerTarget.name} isn't installed"
+    private fun ownerLine() = if (!ownerInstalled()) "Not detected · the fix can still run and checks as root"
         else OwnerFix.summary(OwnerFix.report(this, ownerTarget))
 
     private fun refreshOwner() {
@@ -694,12 +699,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ownerDetail(box: LinearLayout) {
-        val t = ownerTarget
         val installed = ownerInstalled()
-        detailTitle(box, "${t.name} file access", if (installed) "Installed" else "Not installed", if (installed) Tone.GOOD else Tone.NEUTRAL, ownerLine())
+        val t = ownerTarget
+        val line = ownerLine() + "\nPackage: ${t.pkg}" + if (installed) "" else " (expected; Android didn't list it)"
+        detailTitle(box, "${t.name} file access", if (installed) "Installed" else "Not detected", if (installed) Tone.GOOD else Tone.NEUTRAL, line)
         detailButtons(
             box,
-            filled("Fix file access", R.drawable.ic_build, "owner:fix") { onOwnerFix() }.apply { isEnabled = installed },
+            filled("Fix file access", R.drawable.ic_build, "owner:fix") { onOwnerFix() },
             outlined("View result", R.drawable.ic_article, "owner:result") { showOwnerReport() },
         )
         detailSection(
