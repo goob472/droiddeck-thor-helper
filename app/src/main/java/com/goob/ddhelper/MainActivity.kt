@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var accessText: TextView
     /** Top-bar buttons that only mean something with DroidDeck installed. */
     private val ddButtons = ArrayList<View>()
+    private var folderBtn: View? = null
     private lateinit var logText: TextView
     private val rows = ArrayList<Row>()
 
@@ -252,7 +253,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(px(20), px(8), px(8), px(4))
             addView(vertical(text(getString(R.string.app_name), MR.style.TextAppearance_Material3_TitleLarge), accessText), LinearLayout.LayoutParams(0, wrap, 1f))
             addView(iconBtn(R.drawable.ic_launch, "Open DroidDeck") { openDroidDeck() }.also { ddButtons += it })
-            addView(iconBtn(R.drawable.ic_folder, "Choose DroidDeck folder") { onGrantButton() }.also { ddButtons += it })
+            addView(iconBtn(R.drawable.ic_folder, "Choose DroidDeck folder") { onGrantButton() }.also { ddButtons += it; folderBtn = it })
             addView(iconBtn(R.drawable.ic_article, "Log") { showLog() })
         }
 
@@ -308,12 +309,20 @@ class MainActivity : AppCompatActivity() {
         return FrameLayout(this).apply { setPadding(0, px(8), 0, 0); addView(banner) }
     }
 
+    /** The line under the title; null hides it (when the banner already says the same). */
+    private fun status(t: String?) {
+        accessText.text = t ?: ""
+        accessText.visibility = if (t == null) View.GONE else View.VISIBLE
+    }
+
     /** Shows the setup banner with [msg] (null hides it), and its button labelled [button] (null hides that). */
     private fun setBanner(msg: String?, button: String? = "Choose folder") {
         banner.visibility = if (msg == null) View.GONE else View.VISIBLE
         bannerText.text = msg ?: ""
-        grantBtn.visibility = if (button == null) View.GONE else View.VISIBLE
+        grantBtn.visibility = if (msg == null || button == null) View.GONE else View.VISIBLE
         button?.let { grantBtn.text = it }
+        // The top bar's folder button does the same as the banner's: show one of them.
+        if (dd != null) folderBtn?.visibility = if (grantBtn.visibility == View.VISIBLE) View.GONE else View.VISIBLE
     }
 
     private fun gameRow(g: Game): View {
@@ -1203,9 +1212,10 @@ class MainActivity : AppCompatActivity() {
     private fun requestAccess() {
         val d = DroidDeck.detect(this).firstOrNull()
         if (d == null) {
-            accessText.text = "DroidDeck isn't installed"
+            // Nothing to do here but install it, so no banner: one line under the title says it.
+            status("DroidDeck isn't installed · needed for the game settings")
             ddButtons.forEach { it.visibility = View.GONE }
-            setBanner("DroidDeck isn't installed. Install it and set up its Linux runtime to use the game settings.", null)
+            setBanner(null)
             return
         }
         dd = d
@@ -1214,7 +1224,7 @@ class MainActivity : AppCompatActivity() {
         if (saved != null && hasPersistedGrant(saved)) {
             connect(d, saved); return
         }
-        accessText.text = "Not connected to DroidDeck"
+        status(null)   // the banner says it, with its button
         setBanner("Connect DroidDeck's folder to check installs and change game settings. No root needed.")
     }
 
@@ -1285,7 +1295,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Sets up storage from the saved grants, then checks which games are installed. */
     private fun connect(d0: DroidDeck, tree: Uri) {
-        accessText.text = "Connecting to DroidDeck's folder…"
+        status("Connecting to DroidDeck's folder…")
         thread {
             val base = Storage.basePathOf(tree)!!
             val data = if (base.endsWith("/files")) base.removeSuffix("/files") else base
@@ -1297,7 +1307,7 @@ class MainActivity : AppCompatActivity() {
             if (!Storage.isDir(d.files)) {
                 main.post {
                     connected = false
-                    accessText.text = "DroidDeck's folder can't be read"
+                    status(null)
                     setBanner("Access was granted, but DroidDeck's files folder can't be read. Choose the folder called \"DroidDeck\" itself.")
                 }
                 return@thread
@@ -1310,12 +1320,12 @@ class MainActivity : AppCompatActivity() {
                 dd = d; connected = true
                 missingLibraries = external - granted.toSet()
                 setBanner(null)
-                accessText.text = "DroidDeck ${d.versionName ?: ""} · folder access · checking installs…"
+                status("DroidDeck ${d.versionName ?: ""} · folder access · checking installs…")
             }
             scanInstalls(d)
             main.post {
                 val n = installs.values.count { it != null }
-                accessText.text = "DroidDeck ${d.versionName ?: ""} · folder access · $n of ${games.size} games found"
+                status("DroidDeck ${d.versionName ?: ""} · folder access · $n of ${games.size} games found")
                 setBanner(
                     missingLibraries.firstOrNull()?.let { "DroidDeck also has a Steam library at $it. Grant that folder so games there are found too." },
                     "Grant folder",
