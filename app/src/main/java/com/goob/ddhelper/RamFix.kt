@@ -102,7 +102,23 @@ object RamFix {
 
     private val suPaths = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su", "/su/bin/su")
 
-    private fun suBinary() = suPaths.any { File(it).exists() }
+    /** Whether "su -c id -u" gave 0 (null = not tried yet). Some root managers only show su to apps they
+     *  allowed, so it's tried even when none of the usual paths exists. */
+    @Volatile private var suWorks: Boolean? = null
+
+    private fun suBinary() = suWorks == true || suPaths.any { File(it).exists() }
+
+    /** Tries su: true = root, false = a su refused or failed, null = there's no su at all. */
+    fun probeSu(): Boolean? {
+        val out = runCatching {
+            val p = ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start()
+            p.outputStream.close()
+            val o = p.inputStream.bufferedReader().readText()
+            if (!p.waitFor(30, TimeUnit.SECONDS)) { p.destroy(); "" } else o.takeIf { p.exitValue() == 0 } ?: ""
+        }.getOrNull() ?: run { suWorks = false; return null }   // no su binary to start
+        suWorks = out.trim() == "0"
+        return suWorks
+    }
 
     /** A root route is there: Magisk-style su, or Shizuku running as root and allowed for ThorFixer. */
     fun suInstalled() = suBinary() || ShizukuRoot.ready()

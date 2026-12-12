@@ -81,14 +81,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(buildUi())
         refreshButtons()
         rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuResult)
-        // Shizuku is there but ThorFixer isn't allowed yet: ask once, so every root fix can use it.
-        if (savedInstanceState == null) thread {
-            if (ShizukuRoot.running() && !ShizukuRoot.granted() && !getSharedPreferences("thorfixer", MODE_PRIVATE).getBoolean("shizuku_asked", false)) {
-                getSharedPreferences("thorfixer", MODE_PRIVATE).edit().putBoolean("shizuku_asked", true).apply()
-                main.post { ShizukuRoot.request() }
-            }
-            ShizukuRoot.uid()?.let { log("Shizuku: running as uid $it, ${if (ShizukuRoot.granted()) "allowed" else "not allowed yet"}") }
-        }
+        // Shizuku hands its connection over a moment after the app starts (or whenever Shizuku starts later), so
+        // this waits for it. Not allowed yet: ask once, so every root fix can use it.
+        rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(shizukuReady)
         loadArt()
         if (twoPane) select(selected)
         requestAccess()
@@ -102,6 +97,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuResult) }
+        runCatching { rikka.shizuku.Shizuku.removeBinderReceivedListener(shizukuReady) }
         super.onDestroy()
     }
 
@@ -109,6 +105,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshRam()
         refreshOwner()
+        refreshRoot()
         resumePendingRoot()
     }
 
@@ -251,7 +248,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(20), px(8), px(8), px(4))
-            addView(vertical(text("ThorFixer", MR.style.TextAppearance_Material3_TitleLarge), accessText), LinearLayout.LayoutParams(0, wrap, 1f))
+            addView(vertical(text(getString(R.string.app_name), MR.style.TextAppearance_Material3_TitleLarge), accessText), LinearLayout.LayoutParams(0, wrap, 1f))
             addView(iconBtn(R.drawable.ic_launch, "Open DroidDeck") { openDroidDeck() })
             addView(iconBtn(R.drawable.ic_folder, "Choose DroidDeck folder") { onGrantButton() })
             addView(iconBtn(R.drawable.ic_article, "Log") { showLog() })
@@ -267,7 +264,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(px(12), px(4), px(12), px(24))
             addView(banner())
             addView(section("Thor fixes"))
-            addView(group(ramRow(), bootRow(), ownerRow(), loaderRow()))
+            addView(group(rootRow(), ramRow(), bootRow(), ownerRow(), loaderRow()))
             addView(section("DroidDeck games"))
             addView(group(*games.map { gameRow(it) }.toTypedArray()))
         }
@@ -381,6 +378,7 @@ class MainActivity : AppCompatActivity() {
         box.removeAllViews()
         when (selected) {
             "ram" -> ramDetail(box)
+            "root" -> rootDetail(box)
             "owner" -> ownerDetail(box)
             "loader" -> loaderDetail(box)
             else -> games.firstOrNull { it.id == selected }?.let { gameDetail(box, it) } ?: ramDetail(box)
@@ -489,6 +487,69 @@ class MainActivity : AppCompatActivity() {
     private var ramBootOn: Boolean? = null
     private var ramState: RamFix.Status? = null
 
+    // ---------- root access ----------
+
+    private lateinit var rootStatus: TextView
+
+    private fun rootRow(): View {
+        rootStatus = support("Checking…")
+        return listRow("root", leadIcon(R.drawable.ic_shield), "Root access", rootStatus, chevron()) { select("root") }
+    }
+
+    /** Checks the root routes again (off the main thread) and updates the row and its details. */
+    private fun refreshRoot() {
+        if (!::rootStatus.isInitialized) return
+        thread {
+            val st = RootCheck.check(this)
+            log("Root: ${st.line}")
+            main.post {
+                rootStatus.text = if (st.route == RootCheck.Route.NONE) st.line else "Yes · ${st.line}"
+                refreshRam()
+                if (selected == "root") refreshDetail()
+            }
+        }
+    }
+
+    private fun rootDetail(box: LinearLayout) {
+        val st = RootCheck.last
+        val ok = st != null && st.route != RootCheck.Route.NONE
+        detailTitle(box, "Root access", when { st == null -> "Checking"; ok -> "Available"; else -> "Not available" },
+            if (ok) Tone.GOOD else Tone.NEUTRAL, st?.line ?: "Checking…")
+        val buttons = arrayListOf(outlined("Check again", R.drawable.ic_power, "root:check") { refreshRoot() })
+        when (st?.next) {
+            "shizuku_allow" -> buttons.add(0, filled("Allow in Shizuku", R.drawable.ic_shield, "root:shizuku") {
+                pendingShizuku = { refreshRoot() }; ShizukuRoot.request()
+            })
+        }
+        if (st?.route == RootCheck.Route.NONE && st.next != "shizuku_allow") buttons.add(0, filled("Set up root helper", R.drawable.ic_build, "root:helper") {
+            thread {
+                val name = runCatching { RamFix.saveToDownloads(this, RootAgent.SETUP_FILE, RootAgent.setupLines(this)) }
+                    .getOrElse { say("Couldn't write the setup script to Downloads: ${it.message}"); return@thread }
+                pendingRoot = { refreshRoot() }
+                main.post { showRootSetup(name) }
+            }
+        })
+        detailButtons(box, *buttons.toTypedArray())
+        st?.next?.let { n ->
+            detailSection(box, "What to do", when (n) {
+                "shizuku_allow" -> "Tap Allow in Shizuku and choose Allow all the time."
+                "shizuku_adb" -> "Shizuku was started with wireless debugging, so it runs as the adb user, which can't " +
+                    "change other apps' files. Start Shizuku as root instead (from a root shell or your root manager), " +
+                    "or use ThorFixer's root helper."
+                "su_denied" -> "Your root manager has a su, but it refused ThorFixer. Allow ThorFixer in it (Magisk, " +
+                    "KernelSU or APatch), then tap Check again."
+                else -> ""
+            })
+        }
+        detailSection(box, "How ThorFixer gets root",
+            "It uses the first of these that works:\n" +
+                "1. su from Magisk, KernelSU, APatch or another root manager (allow ThorFixer when it asks)\n" +
+                "2. Shizuku, when Shizuku itself runs as root\n" +
+                "3. ThorFixer's root helper: set up once with the Thor's Run Script (as Root), then it starts at every boot\n\n" +
+                "Root is used for the RAM fix and the DroidBridge fixes. The DroidDeck game settings don't need it.")
+        rootHelperSection(box)
+    }
+
     private fun ramRow(): View {
         ramStatus = support("Checking…")
         ramSwitch = MaterialSwitch(this).apply {
@@ -522,7 +583,8 @@ class MainActivity : AppCompatActivity() {
             st.running == true && age != null -> "Not running (last seen ${age / 60} min ago)"
             st.running == false -> "Stopped"
             st.log != null -> "Log found ($drops cache drops), running state unknown"
-            else -> "Off · needs root (Magisk or Run Script)"
+            RootCheck.last?.route == RootCheck.Route.NONE -> "Off · needs root (see Root access)"
+            else -> "Off"
         }
     }
 
@@ -771,12 +833,22 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var rootBusy = false
     /** A job waiting for Shizuku's permission prompt. */
     @Volatile private var pendingShizuku: (() -> Unit)? = null
+    private val shizukuReady = rikka.shizuku.Shizuku.OnBinderReceivedListener {
+        thread {
+            ShizukuRoot.uid()?.let { log("Shizuku: running as uid $it, ${if (ShizukuRoot.granted()) "allowed" else "not allowed yet"}") }
+            if (ShizukuRoot.running() && !ShizukuRoot.granted() && !prefs.getBoolean("shizuku_asked", false)) {
+                prefs.edit().putBoolean("shizuku_asked", true).apply()
+                main.post { ShizukuRoot.request() }
+            }
+            refreshRoot()
+        }
+    }
     private val shizukuResult = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code != ShizukuRoot.REQUEST) return@OnRequestPermissionResultListener
         val job = pendingShizuku.also { pendingShizuku = null }
         if (result == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             log("Shizuku: allowed")
-            refreshRam(); job?.invoke()
+            refreshRam(); refreshRoot(); job?.invoke()
         } else {
             say("Shizuku permission denied. Allow ThorFixer in Shizuku to use it for root.")
         }
@@ -1204,12 +1276,12 @@ class MainActivity : AppCompatActivity() {
                 dd = d; connected = true
                 missingLibraries = external - granted.toSet()
                 setBanner(null)
-                accessText.text = "DroidDeck ${d.versionName ?: ""} · no root · checking installs…"
+                accessText.text = "DroidDeck ${d.versionName ?: ""} · folder access · checking installs…"
             }
             scanInstalls(d)
             main.post {
                 val n = installs.values.count { it != null }
-                accessText.text = "DroidDeck ${d.versionName ?: ""} · no root · $n of ${games.size} games found"
+                accessText.text = "DroidDeck ${d.versionName ?: ""} · folder access · $n of ${games.size} games found"
                 setBanner(
                     missingLibraries.firstOrNull()?.let { "DroidDeck also has a Steam library at $it. Grant that folder so games there are found too." },
                     "Grant folder",

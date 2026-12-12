@@ -1,4 +1,4 @@
-# ThorFixer
+# Goob's ThorFixer
 
 An all-purpose fixer app for the **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740). It was previously called
 DroidDeck Thor Helper, and the package name and this repository are unchanged, so existing installs and
@@ -202,6 +202,10 @@ Run Script (as Root)**, built the same way as the RAM fix's script. The result (
 **View result** and saved as `Download/ThorFixer/owner_fix_ca.dnamobile.droidbridgelauncher.txt`.
 
 ## Root: Magisk, Shizuku, or the Run Script helper
+
+The **Root access** row at the top of Thor fixes shows which route works right now, and what to do when none does:
+allow ThorFixer in Shizuku, start Shizuku as root, allow it in your root manager, or set up the root helper. ThorFixer
+tries `su` even when it's not at one of the usual paths, because KernelSU and APatch only show it to apps they allow.
 
 ThorFixer's root fixes use the first of these that works:
 

@@ -58,6 +58,7 @@ object RootAgent {
     }
 
     /** Whether the helper is running: it's busy, or it picks up a ping within [waitMs]. */
+    @Synchronized   // two checks at once would answer each other's ping
     fun alive(ctx: Context, waitMs: Long = 7000): Boolean {
         val d = dir(ctx)
         // Busy with a job (it can't answer a ping then). A busy file older than the longest job is left over
