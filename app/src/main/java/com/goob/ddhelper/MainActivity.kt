@@ -82,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         loadArt()
         if (twoPane) select(selected)
         requestAccess()
+        thread { log("DroidBridge detection:\n" + OwnerFix.diagnose(this, OwnerFix.DROIDBRIDGE).prependIndent("  ")) }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -708,6 +709,7 @@ class MainActivity : AppCompatActivity() {
             filled("Fix file access", R.drawable.ic_build, "owner:fix") { onOwnerFix() },
             outlined("View result", R.drawable.ic_article, "owner:result") { showOwnerReport() },
         )
+        if (!installed) detailSection(box, "Detection", OwnerFix.diagnose(this, OwnerFix.DROIDBRIDGE))
         detailSection(
             box, "What it does",
             "Files you copy into ${t.name}'s folder (Android/data/${t.pkg}) with a PC, a file manager or another app " +

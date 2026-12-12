@@ -34,6 +34,24 @@ object OwnerFix {
         return pick(apps, base)?.let { base.copy(pkg = it) }
     }
 
+    /** What Android tells this app about [base], for the details when it isn't found. */
+    fun diagnose(ctx: Context, base: Target): String = buildString {
+        val pm = ctx.packageManager
+        append("Looking for ${base.pkg}\n")
+        runCatching { pm.getPackageInfo(base.pkg, 0) }.fold(
+            { append("Package lookup: found, version ${it.versionName}, enabled ${it.applicationInfo?.enabled}\n") },
+            { append("Package lookup: ${it.javaClass.simpleName} ${it.message ?: ""}\n") },
+        )
+        val granted = ctx.checkSelfPermission("android.permission.QUERY_ALL_PACKAGES") == android.content.pm.PackageManager.PERMISSION_GRANTED
+        append("See all apps permission: ${if (granted) "granted" else "not granted"}\n")
+        val apps = runCatching { pm.getInstalledApplications(0) }.getOrElse { append("App list: ${it.message}\n"); emptyList() }
+        append("Apps visible to ThorFixer: ${apps.size}\n")
+        val near = apps.filter { a ->
+            listOf("bridge", "dnamobile").any { a.packageName.contains(it, true) || a.loadLabel(pm).toString().contains(it, true) }
+        }
+        append("Similar apps: " + if (near.isEmpty()) "none" else near.joinToString { "${it.loadLabel(pm)} (${it.packageName})" })
+    }
+
     /** [apps] are (package, label) pairs: an exact package first, then a variant of it, then a label match. */
     fun pick(apps: List<Pair<String, String>>, base: Target): String? =
         apps.firstOrNull { it.first == base.pkg }?.first
