@@ -198,6 +198,35 @@ object OwnerFix {
         Files(inst.name, jf.name)
     }
 
+    const val NOTAG = "libdisable_heap_tagging.so"
+
+    /**
+     * Copies DroidBridge's own heap-tagging preload library into this app's root folder. On arm64, Android
+     * tags heap pointers in programs started from a shell, and OpenJDK aborts on them ("Pointer tag … was
+     * truncated", exit code 134 or 135). DroidBridge preloads this library into its own installer run to turn
+     * that off; the repair does the same. Taken from the installed launcher (APKs are readable by any app),
+     * so nothing of DroidBridge's is redistributed. Returns a line for the log.
+     */
+    fun copyNoTag(ctx: Context, t: Target): String = runCatching {
+        val out = File(RootAgent.dir(ctx), NOTAG)
+        val ai = ctx.packageManager.getApplicationInfo(t.pkg, 0)
+        val abi = android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull() ?: return "no 64-bit ABI"
+        File(ai.nativeLibraryDir ?: "", NOTAG).takeIf { it.canRead() }?.let { f ->
+            f.inputStream().use { i -> out.outputStream().use { i.copyTo(it) } }
+            return "copied $NOTAG from ${t.name}'s native libraries"
+        }
+        for (apk in listOfNotNull(ai.sourceDir) + (ai.splitSourceDirs?.toList() ?: emptyList())) {
+            java.util.zip.ZipFile(apk).use { z ->
+                z.getEntry("lib/$abi/$NOTAG")?.let { e ->
+                    z.getInputStream(e).use { i -> out.outputStream().use { i.copyTo(it) } }
+                    return "copied $NOTAG from ${File(apk).name}"
+                }
+            }
+        }
+        out.delete()
+        "${t.name} has no $NOTAG for $abi"
+    }.getOrElse { "couldn't copy $NOTAG: ${it.message}" }
+
     /** NeoForge version, the launcher's package, its user id and ThorFixer's (when Android knows them), then the files. */
     fun nfArgs(ctx: Context, v: String, t: Target, f: Files): List<String> {
         val uid = runCatching { ctx.packageManager.getApplicationInfo(t.pkg, 0).uid }.getOrNull()

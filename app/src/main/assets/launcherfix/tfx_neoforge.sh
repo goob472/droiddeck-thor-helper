@@ -81,6 +81,16 @@ repair() {
     echo "$mark" > $J/.tfx
   fi
   L=$J/lib
+  # On arm64 Android tags heap pointers in programs started from a shell, and OpenJDK aborts on them
+  # (exit 134/135). DroidBridge preloads its libdisable_heap_tagging.so into its installer to turn that off;
+  # ThorFixer copies it from the installed launcher, and this does the same.
+  NT=
+  if [ -s $X/libdisable_heap_tagging.so ]; then
+    cp -f $X/libdisable_heap_tagging.so $J/lib/libdisable_heap_tagging.so && chmod 755 $J/lib/libdisable_heap_tagging.so \
+      && NT=$J/lib/libdisable_heap_tagging.so
+  fi
+  if [ -n "$NT" ]; then echo "heap tagging: turned off with DroidBridge's preload library"
+  else echo "heap tagging: no preload library (fine on x86_64; arm64 Java may crash)"; fi
   echo "java: $J ($(grep JAVA_RUNTIME_VERSION $J/release 2>/dev/null | cut -d'"' -f2))"
   rm -rf $W; mkdir -p $W/tmp
   # The installer refuses a folder without a desktop launcher profile, and adds a version folder named
@@ -90,7 +100,7 @@ repair() {
   [ -d $MC/versions/neoforge-$NV ] || made_version=1
   echo "running the NeoForge installer (this downloads a few files and can take several minutes)…"
   run() {
-    ( cd $W && HOME=$MC TMPDIR=$W/tmp JAVA_HOME=$J LD_LIBRARY_PATH=$L/server:$L/jli:$L \
+    ( cd $W && HOME=$MC TMPDIR=$W/tmp JAVA_HOME=$J LD_LIBRARY_PATH=$L/server:$L/jli:$L LD_PRELOAD=$NT \
         timeout 1800 $1 $J/bin/java -Xmx1536m -Djava.awt.headless=true -Djava.io.tmpdir=$W/tmp \
         -Djava.home=$J -Duser.home=$MC -jar "$JAR" --install-client $MC ) >> $W/installer.log 2>&1
   }
@@ -117,6 +127,8 @@ repair() {
     echo "RESULT: done. NeoForge $NV is fully installed ($n generated jars). Ownership: $ores"
   elif [ "$rc" = 0 ]; then
     echo "RESULT: the installer finished but only $n of 4 generated jars are there. Ownership: $ores"
+  elif [ -z "$NT" ] && { [ "$rc" = 134 ] || [ "$rc" = 135 ] || [ "$rc" = 139 ]; }; then
+    echo "RESULT: Java crashed (exit code $rc) because DroidBridge's heap-tagging library wasn't found. Update DroidBridge and try again. Ownership: $ores"
   else
     echo "RESULT: the installer failed (exit code $rc); see its log above. Ownership: $ores"
   fi

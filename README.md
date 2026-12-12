@@ -233,7 +233,9 @@ copy because the Thor's Run Script can't see inside DroidBridge's private folder
 and runs the installer in `--install-client` mode straight into DroidBridge's `.minecraft`. If Android won't start that
 Java directly, it retries through `/system/bin/linker64`. It removes the desktop-launcher leftovers the installer adds
 (`launcher_profiles.json`, `versions/neoforge-<v>`) when it created them, then runs the file access fix. The report is saved
-as `Download/ThorFixer/neoforge_repair_<package>.txt`. Without Magisk it goes through the root helper above.
+as `Download/ThorFixer/neoforge_repair_<package>.txt`. Without Magisk it goes through the root helper above. On arm64, Android tags heap pointers in programs started from a shell, and OpenJDK aborts on them (exit code 134 or
+135). Like DroidBridge's own installer run, the script preloads DroidBridge's `libdisable_heap_tagging.so`, which ThorFixer
+copies from the installed DroidBridge APK, so nothing of DroidBridge's is redistributed.
 
 ## Install and update with Obtainium
 

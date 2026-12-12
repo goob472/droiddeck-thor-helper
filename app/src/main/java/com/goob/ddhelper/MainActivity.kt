@@ -930,6 +930,7 @@ class MainActivity : AppCompatActivity() {
         thread {
             val files = OwnerFix.prepare(this, v) { say(it) }.getOrElse { say(it.message ?: "Download failed: $it"); return@thread }
             log("NeoForge repair: ${files.installer} and ${files.jre} are ready")
+            log("NeoForge repair: ${OwnerFix.copyNoTag(this, t)}")
             val owner = OwnerFix.script(this)
             val repair = OwnerFix.nfScript(this)
             val args = OwnerFix.nfArgs(this, v, t, files)
