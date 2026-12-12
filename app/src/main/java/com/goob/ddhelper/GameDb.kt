@@ -36,8 +36,7 @@ data class Pack(
         env.toSortedMap().forEach { (k, v) -> sb.append(k).append('=').append(v ?: "\u0000").append('\n') }
         sb.append("launch=").append(launchOptions ?: "").append('\n')
         tweaks.forEach { sb.append(it.json.toString()).append('\n') }
-        return java.security.MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray())
-            .take(12).joinToString("") { "%02x".format(it) }
+        return Net.sha256(sb.toString().toByteArray()).take(24)
     }
 
     companion object {

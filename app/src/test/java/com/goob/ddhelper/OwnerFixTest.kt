@@ -46,9 +46,9 @@ class OwnerFixTest {
     /** The root helper's setup is one Run Script file that must rebuild the helper exactly. */
     @Test fun rootHelperSetupLinesRebuildTheHelper() {
         val agent = File("src/main/assets/launcherfix/tfx_agent.sh").readText()
-        val lines = OwnerFix.bundle(listOf(RootAgent.SCRIPT to agent), "sh ${RootAgent.SCRIPT} install > /dev/null 2>&1 &")
+        val lines = RunScript.bundle(listOf(RunScript.Part(RootAgent.SCRIPT, agent)), "sh ${RootAgent.SCRIPT} install 10192 > /dev/null 2>&1 &")
         assertTrue(lines.all { it.length <= 120 && '\n' !in it && '\'' !in it && '"' !in it })
-        assertEquals("sh /data/local/tmp/tfx_agent.sh install > /dev/null 2>&1 &", lines.last())
+        assertEquals("sh /data/local/tmp/tfx_agent.sh install 10192 > /dev/null 2>&1 &", lines.last())
         val rebuilt = lines.filter { Regex("/p\\d{3}$").containsMatchIn(it) }
             .joinToString("") { it.removePrefix("echo ").substringBefore(" >") }
             .let { String(Base64.getDecoder().decode(it)) }

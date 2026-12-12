@@ -24,7 +24,7 @@ running() {
   [ -n "$p" ] && grep -q dropcache_body "/proc/$p/cmdline" 2>/dev/null
 }
 
-rm -rf $T/ddh
+rm -rf $T/ddh $T/tfx $T/ddh_boot.line
 # dropcache.conf is shared with AynRamScript's own copy, if that is installed too (same /data/local/tmp
 # files). ThorFixer's settings (APPS, NOTIFY) come from dropcache.conf.tfx; any other setting already
 # there, such as limits set for AynRamScript, is kept.

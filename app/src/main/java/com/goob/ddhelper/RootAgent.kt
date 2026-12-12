@@ -33,7 +33,7 @@ object RootAgent {
      * them: the helper only takes jobs from the app that set it up.
      */
     fun setupLines(ctx: Context): List<String> =
-        OwnerFix.bundle(listOf(SCRIPT to asset(ctx, "tfx_agent.sh")), "sh $SCRIPT install ${ctx.applicationInfo.uid} > /dev/null 2>&1 &")
+        RunScript.bundle(listOf(RunScript.Part(SCRIPT, asset(ctx, "tfx_agent.sh"))), "sh $SCRIPT install ${ctx.applicationInfo.uid} > /dev/null 2>&1 &")
 
     /** Asks the helper to take itself out of boot and stop. True once it has. */
     fun remove(ctx: Context): Boolean {

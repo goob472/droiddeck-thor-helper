@@ -30,8 +30,6 @@ object Scope {
 
     private fun under(path: String, root: String) = path == root || path.startsWith("$root/")
 
-    fun isInsideDroidDeck(path: String) = valid(path) && droidDeckDirs.any { under(path, it) }
-
     fun allows(path: String) = valid(path) && (droidDeckDirs + libraries).any { under(path, it) }
 
     fun check(path: String) {

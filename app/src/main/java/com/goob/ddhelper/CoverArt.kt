@@ -4,8 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Portrait cover art (600x900, 2:3) for a Steam game, cached in the app's files.
@@ -34,10 +32,7 @@ object CoverArt {
         for (pattern in CDN) {
             val tmp = File(dest.parentFile, "$appId.part")
             try {
-                val conn = URL(pattern.format(appId)).openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 15000
-                conn.setRequestProperty("User-Agent", "ThorFixer")
+                val conn = Net.open(pattern.format(appId), connectMs = 8000, readMs = 15000)
                 try {
                     if (conn.responseCode != 200 || conn.contentType?.startsWith("image/") != true) continue
                     conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }

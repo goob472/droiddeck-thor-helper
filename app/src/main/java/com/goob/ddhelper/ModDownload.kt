@@ -2,9 +2,6 @@ package com.goob.ddhelper
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /**
@@ -14,22 +11,12 @@ import java.util.zip.ZipInputStream
 object ModDownload {
     private const val MAX_BYTES = 64L * 1024 * 1024
 
-    fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
     /** The file's bytes if it downloaded and matches [expectedSha256], otherwise null. */
     fun fetch(url: String, expectedSha256: String): ByteArray? {
         require(url.startsWith("https://github.com/")) { "Mods are only downloaded from GitHub releases" }
         return try {
-            var conn = URL(url).openConnection() as HttpURLConnection
-            var hops = 0
-            // Follow GitHub's redirect to its release storage (https only, at most 5 hops).
-            while (conn.responseCode in 300..399 && hops++ < 5) {
-                val next = conn.getHeaderField("Location") ?: return null
-                conn.disconnect()
-                if (!next.startsWith("https://")) return null
-                conn = URL(next).openConnection() as HttpURLConnection
-            }
+            // Follows GitHub's redirect to its release storage (https only).
+            val conn = Net.open(url)
             if (conn.responseCode != 200) return null
             val out = ByteArrayOutputStream()
             conn.inputStream.use { input ->
@@ -42,7 +29,7 @@ object ModDownload {
                 }
             }
             conn.disconnect()
-            out.toByteArray().takeIf { sha256(it) == expectedSha256.lowercase() }
+            out.toByteArray().takeIf { Net.sha256(it) == expectedSha256.lowercase() }
         } catch (_: Exception) {
             null
         }

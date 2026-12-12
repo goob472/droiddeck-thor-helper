@@ -522,12 +522,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         if (st?.route == RootCheck.Route.NONE && st.next != "shizuku_allow") buttons.add(0, filled("Set up root helper", R.drawable.ic_build, "root:helper") {
-            thread {
-                val name = runCatching { RamFix.saveToDownloads(this, RootAgent.SETUP_FILE, RootAgent.setupLines(this)) }
-                    .getOrElse { say("Couldn't write the setup script to Downloads: ${it.message}"); return@thread }
-                pendingRoot = { refreshRoot() }
-                main.post { showRootSetup(name) }
-            }
+            thread { offerRootSetup { refreshRoot() } }
         })
         detailButtons(box, *buttons.toTypedArray())
         st?.next?.let { n ->
@@ -641,10 +636,25 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** Tells the user to run a file from Downloads with the Thor's Run Script, with a button to Settings. */
+    private fun runScriptDialog(title: String, message: String) {
+        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(message)
+            .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            .setNegativeButton("Later", null).show()
+    }
+
+    /** Off the main thread: writes the root helper's setup to Downloads and shows how to run it; [then] runs once it's up. */
+    private fun offerRootSetup(then: () -> Unit) {
+        val name = runCatching { RamFix.saveToDownloads(this, RootAgent.SETUP_FILE, RootAgent.setupLines(this)) }
+            .getOrElse { say("Couldn't write the setup script to Downloads: ${it.message}"); return }
+        pendingRoot = then
+        main.post { showRootSetup(name) }
+    }
+
     private fun onRamStart() {
         thread {
             val scripts = RamFix.scripts(this)
-            if (RamFix.suInstalled() && RamFix.hasRoot()) {
+            if (RamFix.rootNow()) {
                 val ok = RamFix.startWithSu(scripts)
                 say(if (ok) "RAM fix started as root (su). The log shows up within 10 seconds." else "RAM fix: su refused or failed.")
                 main.postDelayed({ refreshRam() }, 12000)
@@ -657,16 +667,12 @@ class MainActivity : AppCompatActivity() {
             log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
                 refreshRam()
-                MaterialAlertDialogBuilder(this).setTitle("Start it with the Thor's Run Script")
-                    .setMessage(
-                        "No Magisk root here, so use the Thor's own root runner:\n\n" +
-                            "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
-                            "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
-                            "3. Come back here: the RAM fix row says Running within about 15 seconds. View log shows what it does.\n\n" +
-                            "Do this again after every reboot, or turn on Start RAM fix at boot so it starts by itself."
-                    )
-                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                    .setNegativeButton("Later", null).show()
+                runScriptDialog("Start it with the Thor's Run Script",
+                    "No Magisk root here, so use the Thor's own root runner:\n\n" +
+                        "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
+                        "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
+                        "3. Come back here: the RAM fix row says Running within about 15 seconds. View log shows what it does.\n\n" +
+                        "Do this again after every reboot, or turn on Start RAM fix at boot so it starts by itself.")
             }
         }
     }
@@ -676,7 +682,7 @@ class MainActivity : AppCompatActivity() {
         val on = ramBootOn != true
         thread {
             val scripts = RamFix.scripts(this)
-            if (RamFix.suInstalled() && RamFix.hasRoot()) {
+            if (RamFix.rootNow()) {
                 val ok = if (on) RamFix.startWithSu(scripts) && RamFix.bootWithSu(true) else RamFix.bootWithSu(false)
                 say(
                     when {
@@ -695,25 +701,21 @@ class MainActivity : AppCompatActivity() {
             log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
                 refreshRam()
-                MaterialAlertDialogBuilder(this).setTitle(if (on) "Start the RAM fix at every boot" else "Stop starting it at boot")
-                    .setMessage(
-                        "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
-                            "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n\n" +
-                            if (on) "This starts the fix now and adds one line to ${RamFix.BOOT}, the script the Thor runs as root " +
-                                "at boot, so it starts by itself after every reboot. Anything else in that file is kept. " +
-                                "The Start at boot switch turns on within about 15 seconds."
-                            else "This removes this app's line from ${RamFix.BOOT} and leaves the rest of the file alone. " +
-                                "The fix keeps running until you stop it or reboot. The switch updates the next time the fix runs."
-                    )
-                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                    .setNegativeButton("Later", null).show()
+                runScriptDialog(if (on) "Start the RAM fix at every boot" else "Stop starting it at boot",
+                    "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
+                        "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n\n" +
+                        if (on) "This starts the fix now and adds one line to ${RamFix.BOOT}, the script the Thor runs as root " +
+                            "at boot, so it starts by itself after every reboot. Anything else in that file is kept. " +
+                            "The Start at boot switch turns on within about 15 seconds."
+                        else "This removes this app's line from ${RamFix.BOOT} and leaves the rest of the file alone. " +
+                            "The fix keeps running until you stop it or reboot. The switch updates the next time the fix runs.")
             }
         }
     }
 
     private fun onRamStop() {
         thread {
-            if (RamFix.suInstalled() && RamFix.hasRoot()) {
+            if (RamFix.rootNow()) {
                 say(if (RamFix.stopWithSu()) "RAM fix: stopping (within 30 seconds)." else "RAM fix: su refused or failed.")
                 main.postDelayed({ refreshRam() }, 35000)
                 return@thread
@@ -722,12 +724,9 @@ class MainActivity : AppCompatActivity() {
                 .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             main.post {
                 refreshRam()
-                MaterialAlertDialogBuilder(this).setTitle("Stop the RAM fix")
-                    .setMessage("In Settings > Handheld Settings > Run Script (as Root), pick ${RamFix.DOWNLOAD_DIR}/$name. " +
-                        "It stops within 30 seconds." + if (ramBootOn == true) " Start at boot is on, so it starts again " +
-                        "after the next reboot; turn off Start RAM fix at boot to change that." else " A reboot also stops it.")
-                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                    .setNegativeButton("Close", null).show()
+                runScriptDialog("Stop the RAM fix", "In Settings > Handheld Settings > Run Script (as Root), pick " +
+                    "${RamFix.DOWNLOAD_DIR}/$name. It stops within 30 seconds." + if (ramBootOn == true) " Start at boot is on, " +
+                    "so it starts again after the next reboot; turn off Start RAM fix at boot to change that." else " A reboot also stops it.")
             }
         }
     }
@@ -872,7 +871,7 @@ class MainActivity : AppCompatActivity() {
         if (ShizukuRoot.granted() && ShizukuRoot.uid() != 0 && !RamFix.suInstalled()) {
             say("Shizuku is running as the adb user, not root, so it can't do this. Using the root helper instead.")
         }
-        if (RamFix.suInstalled() && RamFix.hasRoot()) {
+        if (RamFix.rootNow()) {
             // One root job at a time on every route: two NeoForge runs would share a work folder.
             if (rootBusy) { say("Another root job is still running. Try again when it's done."); return }
             rootBusy = true
@@ -890,10 +889,7 @@ class MainActivity : AppCompatActivity() {
         if (RootAgent.alive(this)) prefs.edit().putBoolean("agent_seen", true).apply()
         else {
             log("$label: the root helper isn't running; asking for its one-time setup")
-            pendingRoot = { thread { rootJob(label, action, args, report, timeoutMin, viaSu, show) } }
-            val name = runCatching { RamFix.saveToDownloads(this, RootAgent.SETUP_FILE, RootAgent.setupLines(this)) }
-                .getOrElse { say("Couldn't write the setup script to Downloads: ${it.message}"); return }
-            main.post { showRootSetup(name) }
+            offerRootSetup { thread { rootJob(label, action, args, report, timeoutMin, viaSu, show) } }
             return
         }
         rootBusy = true
@@ -972,7 +968,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- NeoForge repair for DroidBridge (root) ----------
 
     private lateinit var loaderStatus: TextView
-    private val prefs get() = getSharedPreferences("thorfixer", MODE_PRIVATE)
+    private val prefs get() = getSharedPreferences(OwnerFix.PREFS, MODE_PRIVATE)
     private var nfVersion: String
         get() = prefs.getString("nf_version", null) ?: OwnerFix.NF_DEFAULT
         set(v) = prefs.edit().putString("nf_version", v).apply()

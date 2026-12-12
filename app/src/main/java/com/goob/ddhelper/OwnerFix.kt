@@ -2,8 +2,6 @@ package com.goob.ddhelper
 
 import android.content.Context
 import java.io.File
-import java.security.MessageDigest
-import java.util.Base64
 
 /**
  * Gives an app back its own files in Android/data/<package>. Files copied there by a PC, a file
@@ -58,15 +56,14 @@ object OwnerFix {
             ?: apps.firstOrNull { it.first.startsWith(base.family) }?.first
             ?: apps.firstOrNull { base.label.isNotEmpty() && it.second.contains(base.label, ignoreCase = true) }?.first
 
+    /** ThorFixer's settings. */
+    const val PREFS = "thorfixer"
+
     const val SCRIPT = "${RamFix.TMP}/tfx_owner.sh"
-    private const val PIECE = 76
 
-    fun script(ctx: Context) = ctx.assets.open("launcherfix/tfx_owner.sh").bufferedReader().readText()
+    fun script(ctx: Context) = RootAgent.asset(ctx, "tfx_owner.sh")
 
-    fun runFile(t: Target) = "tfx_fix_${t.pkg.substringAfterLast('.')}.sh"
     fun reportName(t: Target) = "owner_fix_${t.pkg}.txt"
-
-    fun dataDir(t: Target) = "/data/media/0/Android/data/${t.pkg}"
 
     /** Script arguments: the package, its user id and ThorFixer's own, from Android (root may not see /data/data). */
     fun args(ctx: Context, t: Target): String {
@@ -76,37 +73,15 @@ object OwnerFix {
 
     /** Lines for AYN's Run Script: rebuild the script in /data/local/tmp from base64 pieces, then run it. */
     fun lines(script: String, t: Target, args: String = t.pkg): List<String> =
-        bundle(listOf(SCRIPT to script), "sh $SCRIPT $args > /dev/null 2>&1 &")
-
-    /**
-     * Run Script lines that write each of [files] (path to content) from base64 pieces, one short
-     * command per line, then run [command]. Pieces of the first file are p000…, the second q000…, and so on.
-     */
-    fun bundle(files: List<Pair<String, String>>, command: String): List<String> {
-        val h = MessageDigest.getInstance("SHA-256").digest(files.joinToString("\u0000") { it.second }.toByteArray())
-            .joinToString("") { "%02x".format(it) }.take(8)
-        val dir = "${RamFix.TMP}/tfx/$h"
-        val out = arrayListOf("mkdir -p $dir")
-        files.forEachIndexed { f, (_, text) ->
-            val prefix = 'p' + f
-            Base64.getEncoder().encodeToString(text.toByteArray()).chunked(PIECE).forEachIndexed { i, p ->
-                out += "echo $p > $dir/$prefix%03d".format(i)
-            }
-        }
-        files.forEachIndexed { f, (path, _) -> out += "cat $dir/${'p' + f}* | base64 -d > $path" }
-        out += command
-        return out
-    }
+        RunScript.bundle(listOf(RunScript.Part(SCRIPT, script)), "sh $SCRIPT $args > /dev/null 2>&1 &")
 
     // ---------- NeoForge repair: run the official installer as root with the launcher's Java ----------
 
     const val NF_SCRIPT = "${RamFix.TMP}/tfx_neoforge.sh"
-    const val NF_ARGS = "${RamFix.TMP}/tfx_nf.args"
-    const val NF_RUN_FILE = "tfx_repair_neoforge.sh"
     const val NF_DEFAULT = "21.1.268"
     private const val NF_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 
-    fun nfScript(ctx: Context) = ctx.assets.open("launcherfix/tfx_neoforge.sh").bufferedReader().readText()
+    fun nfScript(ctx: Context) = RootAgent.asset(ctx, "tfx_neoforge.sh")
     fun nfReportName(t: Target) = "neoforge_repair_${t.pkg}.txt"
     fun validVersion(v: String) = Regex("""\d+\.\d+\.\d+(\.\d+)?(-beta)?""").matches(v)
     fun installerName(v: String) = "neoforge-$v-installer.jar"
@@ -128,32 +103,8 @@ object OwnerFix {
         JRES.firstOrNull { it.abi == a.replace("arm64-v8a", "arm64") }
     }
 
-    private fun open(url: String): java.net.HttpURLConnection {
-        var c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-        var hops = 0
-        while (true) {
-            c.connectTimeout = 15000; c.readTimeout = 60000; c.instanceFollowRedirects = false
-            c.setRequestProperty("User-Agent", "ThorFixer")
-            if (c.responseCode !in 300..399 || hops++ >= 5) return c
-            val next = c.getHeaderField("Location") ?: return c
-            c.disconnect()
-            require(next.startsWith("https://")) { "refused a non-https redirect" }
-            c = java.net.URL(next).openConnection() as java.net.HttpURLConnection
-        }
-    }
-
-    private fun get(url: String): ByteArray? {
-        val c = open(url)
-        return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { c.disconnect() }
-    }
-
     /** What the repair downloads, as named in ThorFixer's Android/data/…/files/root folder. */
     data class Files(val installer: String, val jre: String)
-
-    private fun sha256(f: File): String = java.security.MessageDigest.getInstance("SHA-256").let { md ->
-        f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
-        md.digest().joinToString("") { "%02x".format(it) }
-    }
 
     /**
      * Puts NeoForge's installer (checked against its maven's SHA-256) and Java (pinned SHA-256) in this
@@ -163,32 +114,32 @@ object OwnerFix {
     fun prepare(ctx: Context, v: String, status: (String) -> Unit): Result<Files> = runCatching {
         if (!validVersion(v)) error("\"$v\" isn't a NeoForge version like $NF_DEFAULT.")
         val dir = RootAgent.dir(ctx)
-        val prefs = ctx.getSharedPreferences("thorfixer", Context.MODE_PRIVATE)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val inst = File(dir, installerName(v))
         // Already downloaded and checked: no network needed.
-        val kept = prefs.getString("nf_sha_$v", null)?.takeIf { inst.isFile && sha256(inst) == it }
-        val want = kept ?: get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
+        val kept = prefs.getString("nf_sha_$v", null)?.takeIf { inst.isFile && Net.sha256(inst) == it }
+        val want = kept ?: Net.get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
             ?: error("NeoForge $v wasn't found on maven.neoforged.net (or there's no internet). Check the version number.")
-        if (kept == null && (!inst.isFile || sha256(inst) != want)) {
+        if (kept == null && (!inst.isFile || Net.sha256(inst) != want)) {
             status("Downloading the NeoForge $v installer…")
-            val bytes = get(installerUrl(v)) ?: error("Couldn't download the NeoForge $v installer.")
-            if (ModDownload.sha256(bytes) != want) error("The NeoForge $v installer download didn't match its checksum.")
+            val bytes = Net.get(installerUrl(v)) ?: error("Couldn't download the NeoForge $v installer.")
+            if (Net.sha256(bytes) != want) error("The NeoForge $v installer download didn't match its checksum.")
             File(dir, inst.name + ".part").apply { writeBytes(bytes); renameTo(inst) }
         }
         prefs.edit().putString("nf_sha_$v", want).apply()
         val jre = jreFor() ?: error("No Java build for this device's CPU.")
         val jf = File(dir, jre.file)
         // The repacked .tar.gz has no published checksum; remember the one this app wrote.
-        if (!jf.isFile || prefs.getString("jre_gz_${jre.sha256}", null) != sha256(jf)) {
+        if (!jf.isFile || prefs.getString("jre_gz_${jre.sha256}", null) != Net.sha256(jf)) {
             status("Downloading Java 21 for the installer (about 29 MB)…")
             val tmp = File(ctx.cacheDir, "jre21.tar.xz")
-            val c = open(jre.url)
+            val c = Net.open(jre.url)
             try {
                 if (c.responseCode != 200) error("Couldn't download Java (HTTP ${c.responseCode}).")
                 c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 16) } }
             } finally { c.disconnect() }
             try {
-                val got = sha256(tmp)
+                val got = Net.sha256(tmp)
                 if (got != jre.sha256) {
                     // The publisher has replaced this file under the same release before. Accept a new one only
                     // if it matches the checksum GitHub itself publishes for the asset.
@@ -202,7 +153,7 @@ object OwnerFix {
                     java.util.zip.GZIPOutputStream(part.outputStream(), 1 shl 16).use { gz -> xz.copyTo(gz, 1 shl 16) }
                 }
                 part.renameTo(jf)
-                prefs.edit().putString("jre_gz_${jre.sha256}", sha256(jf)).apply()
+                prefs.edit().putString("jre_gz_${jre.sha256}", Net.sha256(jf)).apply()
             } finally { tmp.delete() }
         }
         Files(inst.name, jf.name)
@@ -239,7 +190,7 @@ object OwnerFix {
 
     /** The SHA-256 GitHub publishes for the Java release asset, or null. */
     private fun githubDigest(jre: Jre): String? = runCatching {
-        val json = get("https://api.github.com/repos/AngelAuraMC/angelauramc-openjdk-build/releases/tags/download_jre21")
+        val json = Net.get("https://api.github.com/repos/AngelAuraMC/angelauramc-openjdk-build/releases/tags/download_jre21")
             ?.toString(Charsets.UTF_8) ?: return null
         val assets = org.json.JSONObject(json).getJSONArray("assets")
         (0 until assets.length()).map { assets.getJSONObject(it) }

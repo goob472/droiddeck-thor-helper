@@ -4,8 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
 import java.io.File
-import java.security.MessageDigest
-import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,8 +30,8 @@ object RamFix {
     const val BOOT = "/data/boot_start.sh"
     /** The line this app adds to it; the leading newline keeps it off a last line with no newline. */
     const val BOOT_LINE = "sh $WRAPPER > /dev/null 2>&1 &"
+    private const val BOOT_LINE_FILE = "$TMP/ddh_boot.line"
     const val DOWNLOAD_DIR = "Download/ThorFixer"
-    private const val PIECE = 76
 
     const val TUNING = "$TMP/dropcache_tuning.sh"
     /** ThorFixer's part of dropcache.conf; the wrapper merges it into the shared file. */
@@ -59,41 +57,24 @@ object RamFix {
         conf(apps(ctx)),
     ).also { RootAgent.dir(ctx) }   // the folder the wrapper also copies its state and log to
 
-    private fun hash(s: Scripts) = MessageDigest.getInstance("SHA-256")
-        .digest(listOf(s.body, s.wrapper, s.tuning, s.conf).joinToString("\u0000").toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
-
     /**
      * Lines for AYN's Run Script: each one a complete, short command. With [boot], the start line is
      * also added to /data/boot_start.sh, once, keeping whatever else that file runs.
      */
     fun startLines(s: Scripts, boot: Boolean = false): List<String> {
-        val dir = "$TMP/ddh/${hash(s)}"
-        val out = arrayListOf("mkdir -p $dir")
-        fun pieces(prefix: String, bytes: ByteArray) =
-            Base64.getEncoder().encodeToString(bytes).chunked(PIECE).forEachIndexed { i, p ->
-                out += "echo $p > $dir/$prefix%03d".format(i)
-            }
-        fun pieces(prefix: String, text: String) = pieces(prefix, text.toByteArray())
         // AynRamScript 9.0's engine is about 35 KB: gzipped, the Run Script file is about a third as long.
-        pieces("b", gzip(s.body))
-        pieces("w", s.wrapper)
-        pieces("t", gzip(s.tuning))
-        pieces("c", s.conf)
-        if (boot) pieces("x", "\n$BOOT_LINE\n")
-        out += "cat $dir/b* | base64 -d | gzip -d > $BODY"
-        out += "cat $dir/w* | base64 -d > $WRAPPER"
-        out += "cat $dir/t* | base64 -d | gzip -d > $TUNING"
-        out += "cat $dir/c* | base64 -d > $CONF"
-        if (boot) out += "grep -q ddh_ramfix.sh $BOOT || cat $dir/x* | base64 -d >> $BOOT"
-        out += "sh $WRAPPER > /dev/null 2>&1 &"
-        return out
+        val parts = listOf(
+            RunScript.Part(BODY, s.body, gzip = true),
+            RunScript.Part(WRAPPER, s.wrapper),
+            RunScript.Part(TUNING, s.tuning, gzip = true),
+            RunScript.Part(CONF, s.conf),
+        ) + if (boot) listOf(RunScript.Part(BOOT_LINE_FILE, "\n$BOOT_LINE\n")) else emptyList()
+        val start = "sh $WRAPPER > /dev/null 2>&1 &"
+        return if (boot) RunScript.bundle(parts, "grep -q ddh_ramfix.sh $BOOT || cat $BOOT_LINE_FILE >> $BOOT", start)
+        else RunScript.bundle(parts, start)
     }
 
     val stopLines = listOf("touch $STOP")
-
-    fun gzip(text: String): ByteArray = java.io.ByteArrayOutputStream().also { b ->
-        java.util.zip.GZIPOutputStream(b).use { it.write(text.toByteArray()) }
-    }.toByteArray()
 
     /** Takes this app's line out of /data/boot_start.sh and leaves the rest of it alone. */
     val bootOffLines = listOf("sed -i /ddh_ramfix.sh/d $BOOT")
@@ -136,6 +117,9 @@ object RamFix {
     }.getOrNull()
 
     fun hasRoot() = su("id -u")?.trim() == "0"
+
+    /** su or Shizuku-as-root works right now. Slow: runs a command. */
+    fun rootNow() = suInstalled() && hasRoot()
 
     fun startWithSu(s: Scripts): Boolean {
         su("cat > $BODY", s.body) ?: return false

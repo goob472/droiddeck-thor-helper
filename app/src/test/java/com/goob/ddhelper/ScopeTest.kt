@@ -19,8 +19,6 @@ class ScopeTest {
         assertTrue(Scope.allows("/data/data/$pkg/files/game-environment.json"))
         assertTrue(Scope.allows("/data/user/0/$pkg/files/linuxfs/root/.local/share/Steam/steamapps/common/Maneater/Maneater.exe"))
         assertTrue(Scope.allows("/storage/emulated/0/SteamLibrary/steamapps/common/HITMAN 3/Retail/HITMAN3.exe"))
-        assertTrue(Scope.isInsideDroidDeck("/data/data/$pkg/files/x"))
-        assertFalse(Scope.isInsideDroidDeck("/storage/emulated/0/SteamLibrary/x"))
     }
 
     @Test fun refusesEverythingElse() {
