@@ -75,11 +75,16 @@ object RamFix {
 
     private val suPaths = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/debug_ramdisk/su", "/su/bin/su")
 
-    fun suInstalled() = suPaths.any { File(it).exists() }
+    private fun suBinary() = suPaths.any { File(it).exists() }
 
-    /** Runs [cmd] as root with [stdin]; null if su is missing or refused. */
-    fun su(cmd: String, stdin: String = "", timeoutS: Long = 30): String? = runCatching {
-        if (!suInstalled()) return null
+    /** A root route is there: Magisk-style su, or Shizuku running as root and allowed for ThorFixer. */
+    fun suInstalled() = suBinary() || ShizukuRoot.ready()
+
+    /** Runs [cmd] as root with [stdin], through su or else root Shizuku; null if neither works. */
+    fun su(cmd: String, stdin: String = "", timeoutS: Long = 30): String? =
+        (if (suBinary()) suOnly(cmd, stdin, timeoutS) else null) ?: ShizukuRoot.sh(cmd, stdin, timeoutS)
+
+    private fun suOnly(cmd: String, stdin: String, timeoutS: Long): String? = runCatching {
         val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
         p.outputStream.use { it.write(stdin.toByteArray()) }
         val out = p.inputStream.bufferedReader().readText()

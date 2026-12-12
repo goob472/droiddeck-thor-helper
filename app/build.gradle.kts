@@ -64,6 +64,9 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     // Unpacks the Android Java build (.tar.xz) for the NeoForge repair; Android itself has no xz.
     implementation("org.tukaani:xz:1.10")
+    // Root through Shizuku when it runs as root.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

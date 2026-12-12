@@ -80,6 +80,15 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getString("selected")?.let { selected = it }
         setContentView(buildUi())
         refreshButtons()
+        rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuResult)
+        // Shizuku is there but ThorFixer isn't allowed yet: ask once, so every root fix can use it.
+        if (savedInstanceState == null) thread {
+            if (ShizukuRoot.running() && !ShizukuRoot.granted() && !getSharedPreferences("thorfixer", MODE_PRIVATE).getBoolean("shizuku_asked", false)) {
+                getSharedPreferences("thorfixer", MODE_PRIVATE).edit().putBoolean("shizuku_asked", true).apply()
+                main.post { ShizukuRoot.request() }
+            }
+            ShizukuRoot.uid()?.let { log("Shizuku: running as uid $it, ${if (ShizukuRoot.granted()) "allowed" else "not allowed yet"}") }
+        }
         loadArt()
         if (twoPane) select(selected)
         requestAccess()
@@ -89,6 +98,11 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("selected", selected)
+    }
+
+    override fun onDestroy() {
+        runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuResult) }
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -748,6 +762,18 @@ class MainActivity : AppCompatActivity() {
     /** A job waiting for the root helper's one-time setup; it starts when ThorFixer sees the helper running. */
     @Volatile private var pendingRoot: (() -> Unit)? = null
     @Volatile private var rootBusy = false
+    /** A job waiting for Shizuku's permission prompt. */
+    @Volatile private var pendingShizuku: (() -> Unit)? = null
+    private val shizukuResult = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { code, result ->
+        if (code != ShizukuRoot.REQUEST) return@OnRequestPermissionResultListener
+        val job = pendingShizuku.also { pendingShizuku = null }
+        if (result == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            log("Shizuku: allowed")
+            refreshRam(); job?.invoke()
+        } else {
+            say("Shizuku permission denied. Allow ThorFixer in Shizuku to use it for root.")
+        }
+    }
 
     /**
      * Runs a root job and shows its report when it's done. Uses su when Magisk is there; otherwise hands it to
@@ -758,8 +784,17 @@ class MainActivity : AppCompatActivity() {
         label: String, action: String, args: List<Pair<String, String>>, report: String, timeoutMin: Int,
         viaSu: () -> String?, show: () -> Unit,
     ) {
+        if (ShizukuRoot.running() && !ShizukuRoot.granted()) {
+            log("$label: asking Shizuku for permission")
+            pendingShizuku = { thread { rootJob(label, action, args, report, timeoutMin, viaSu, show) } }
+            main.post { ShizukuRoot.request() }
+            return
+        }
+        if (ShizukuRoot.granted() && ShizukuRoot.uid() != 0 && !RamFix.suInstalled()) {
+            say("Shizuku is running as the adb user, not root, so it can't do this. Using the root helper instead.")
+        }
         if (RamFix.suInstalled() && RamFix.hasRoot()) {
-            log("$label: running as root (su)…")
+            log("$label: running as root (${if (ShizukuRoot.ready()) "Shizuku" else "su"})…")
             say("$label is running…")
             val out = viaSu()
             say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "$label: ${it.removePrefix("RESULT: ")}" }

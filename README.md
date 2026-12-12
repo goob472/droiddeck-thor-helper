@@ -192,7 +192,18 @@ Without, the app writes `Download/ThorFixer/tfx_fix_droidbridgelauncher.sh` for 
 Run Script (as Root)**, built the same way as the RAM fix's script. The result (which items it changed) is shown under
 **View result** and saved as `Download/ThorFixer/owner_fix_ca.dnamobile.droidbridgelauncher.txt`.
 
-## Root helper (no Magisk)
+## Root: Magisk, Shizuku, or the Run Script helper
+
+ThorFixer's root fixes use the first of these that works:
+
+1. **Magisk-style `su`**.
+2. **Shizuku running as root.** This means Shizuku started from a root shell (for example `adb root` then its
+   start command) or from a root manager. ThorFixer asks for Shizuku permission on first launch, or when a fix needs it,
+   and then runs its scripts through Shizuku. If Shizuku runs as the adb user (wireless debugging), it can't change other
+   apps' files, so ThorFixer says so and uses the helper below.
+3. **The Run Script root helper** below.
+
+### Run Script root helper
 
 Without Magisk, ThorFixer's DroidBridge fixes run through a small root helper,
 [`tfx_agent.sh`](app/src/main/assets/launcherfix/tfx_agent.sh). The first time a fix needs root, ThorFixer writes
