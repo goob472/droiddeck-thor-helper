@@ -68,8 +68,14 @@ object OwnerFix {
 
     fun dataDir(t: Target) = "/data/media/0/Android/data/${t.pkg}"
 
+    /** Script arguments: the package, its user id and ThorFixer's own, from Android (root may not see /data/data). */
+    fun args(ctx: Context, t: Target): String {
+        val uid = runCatching { ctx.packageManager.getApplicationInfo(t.pkg, 0).uid }.getOrNull()
+        return listOfNotNull(t.pkg, uid?.toString(), uid?.let { ctx.applicationInfo.uid.toString() }).joinToString(" ")
+    }
+
     /** Lines for AYN's Run Script: rebuild the script in /data/local/tmp from base64 pieces, then run it. */
-    fun lines(script: String, t: Target): List<String> {
+    fun lines(script: String, t: Target, args: String = t.pkg): List<String> {
         val h = MessageDigest.getInstance("SHA-256").digest(script.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
         val dir = "${RamFix.TMP}/tfx/$h"
         val out = arrayListOf("mkdir -p $dir")
@@ -77,14 +83,14 @@ object OwnerFix {
             out += "echo $p > $dir/p%03d".format(i)
         }
         out += "cat $dir/p* | base64 -d > $SCRIPT"
-        out += "sh $SCRIPT ${t.pkg} > /dev/null 2>&1 &"
+        out += "sh $SCRIPT $args > /dev/null 2>&1 &"
         return out
     }
 
     /** Runs the fix through su and returns its report, or null if su is missing or refused. */
-    fun runWithSu(script: String, t: Target): String? {
+    fun runWithSu(script: String, args: String): String? {
         RamFix.su("cat > $SCRIPT", script) ?: return null
-        return RamFix.su("sh $SCRIPT ${t.pkg}", timeoutS = 300)
+        return RamFix.su("sh $SCRIPT $args", timeoutS = 300)
     }
 
     /** The last report the root script left in this app's folder, or null if it hasn't run. */

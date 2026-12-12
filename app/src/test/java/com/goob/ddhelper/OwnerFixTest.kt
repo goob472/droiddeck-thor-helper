@@ -17,6 +17,9 @@ class OwnerFixTest {
         assertTrue(lines.first().startsWith("mkdir -p /data/local/tmp/tfx/"))
         assertEquals("cat ${lines.first().removePrefix("mkdir -p ")}/p* | base64 -d > /data/local/tmp/tfx_owner.sh", lines[lines.size - 2])
         assertEquals("sh /data/local/tmp/tfx_owner.sh ca.dnamobile.droidbridgelauncher > /dev/null 2>&1 &", lines.last())
+        val withIds = OwnerFix.lines(script, t, "ca.dnamobile.droidbridgelauncher 10158 10234")
+        assertEquals("sh /data/local/tmp/tfx_owner.sh ca.dnamobile.droidbridgelauncher 10158 10234 > /dev/null 2>&1 &", withIds.last())
+        assertTrue(withIds.all { it.length <= 120 })
         val rebuilt = lines.filter { Regex("/p\\d{3}$").containsMatchIn(it) }
             .joinToString("") { it.removePrefix("echo ").substringBefore(" >") }
         assertEquals(script, String(Base64.getDecoder().decode(rebuilt)))

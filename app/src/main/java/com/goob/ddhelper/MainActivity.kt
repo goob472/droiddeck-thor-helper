@@ -727,15 +727,17 @@ class MainActivity : AppCompatActivity() {
         val t = ownerTarget
         thread {
             val script = OwnerFix.script(this)
+            val args = OwnerFix.args(this, t)
+            log("${t.name} file fix: arguments $args")
             if (RamFix.suInstalled() && RamFix.hasRoot()) {
                 log("${t.name} file fix: running as root (su)…")
-                val out = OwnerFix.runWithSu(script, t)
+                val out = OwnerFix.runWithSu(script, args)
                 say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "${t.name}: ${it.removePrefix("RESULT: ")}" }
                     ?: "${t.name} file fix: su refused or failed.")
                 main.post { refreshOwner(); if (out != null) showOwnerReport() }
                 return@thread
             }
-            val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.runFile(t), OwnerFix.lines(script, t)) }
+            val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.runFile(t), OwnerFix.lines(script, t, args)) }
                 .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             log("${t.name} file fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
