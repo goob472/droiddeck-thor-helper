@@ -1,0 +1,63 @@
+package com.goob.ddhelper
+
+import android.content.Context
+import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
+
+/**
+ * Gives an app back its own files in Android/data/<package>. Files copied there by a PC, a file
+ * manager or another app keep that copier as their owner, so the app can read but not write them:
+ * Minecraft launchers then crash when mods can't save their configs (FerriteCore stops at Bootstrap).
+ *
+ * As root, tfx_owner.sh sets owner and group to the app's, adds read/write bits, and restores the
+ * SELinux labels on everything in that folder. Like [RamFix], it runs through su when there is one,
+ * otherwise through the Thor's Run Script (as Root), which takes one short line at a time.
+ */
+object OwnerFix {
+    data class Target(val pkg: String, val name: String)
+
+    val DROIDBRIDGE = Target("ca.dnamobile.droidbridgelauncher", "DroidBridge Launcher")
+
+    const val SCRIPT = "${RamFix.TMP}/tfx_owner.sh"
+    private const val PIECE = 76
+
+    fun script(ctx: Context) = ctx.assets.open("launcherfix/tfx_owner.sh").bufferedReader().readText()
+
+    fun runFile(t: Target) = "tfx_fix_${t.pkg.substringAfterLast('.')}.sh"
+    fun reportName(t: Target) = "owner_fix_${t.pkg}.txt"
+
+    fun dataDir(t: Target) = "/data/media/0/Android/data/${t.pkg}"
+
+    /** Lines for AYN's Run Script: rebuild the script in /data/local/tmp from base64 pieces, then run it. */
+    fun lines(script: String, t: Target): List<String> {
+        val h = MessageDigest.getInstance("SHA-256").digest(script.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
+        val dir = "${RamFix.TMP}/tfx/$h"
+        val out = arrayListOf("mkdir -p $dir")
+        Base64.getEncoder().encodeToString(script.toByteArray()).chunked(PIECE).forEachIndexed { i, p ->
+            out += "echo $p > $dir/p%03d".format(i)
+        }
+        out += "cat $dir/p* | base64 -d > $SCRIPT"
+        out += "sh $SCRIPT ${t.pkg} > /dev/null 2>&1 &"
+        return out
+    }
+
+    /** Runs the fix through su and returns its report, or null if su is missing or refused. */
+    fun runWithSu(script: String, t: Target): String? {
+        RamFix.su("cat > $SCRIPT", script) ?: return null
+        return RamFix.su("sh $SCRIPT ${t.pkg}", timeoutS = 300)
+    }
+
+    /** The last report the root script left in this app's folder, or null if it hasn't run. */
+    fun report(ctx: Context, t: Target): String? =
+        runCatching { File(File(ctx.filesDir, "launcherfix"), reportName(t)).readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /** "RESULT: …" from a report, with its time. */
+    fun summary(report: String?): String {
+        if (report.isNullOrBlank()) return "Not run yet."
+        val lines = report.lines()
+        val time = lines.firstOrNull()?.take(14)?.trim() ?: ""
+        val result = lines.lastOrNull { it.startsWith("RESULT: ") }?.removePrefix("RESULT: ") ?: "no result line (see the report)"
+        return "Last run $time: $result"
+    }
+}

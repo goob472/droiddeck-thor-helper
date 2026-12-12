@@ -1,7 +1,13 @@
-# DroidDeck Thor Helper
+# ThorFixer
 
-An Android helper for the **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740). It applies tuned
-[DroidDeck](https://github.com/Droid-Deck/DroidDeck) settings to one game at a time. No root needed: it works through DroidDeck's folder via Android's file picker.
+An all-purpose fixer app for the **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740). It was previously called
+DroidDeck Thor Helper, and the package name and this repository are unchanged, so existing installs and
+Obtainium keep updating.
+
+* **Thor fixes** (root): the [RAM fix](#ram-fix-root-loading-screen-kills-on-the-ayn-thor) for loading-screen kills,
+  and the [DroidBridge Launcher file access fix](#droidbridge-launcher-file-access-fix-root).
+* **DroidDeck games** (no root): tuned [DroidDeck](https://github.com/Droid-Deck/DroidDeck) settings, one game at a time,
+  applied through DroidDeck's folder via Android's file picker.
 
 ## Access: DroidDeck's folder, through Android's file picker (no root)
 
@@ -144,15 +150,33 @@ The **RAM fix** card runs that issue's script (AYNRAMSCRIPT v7.2, MIT, unchanged
 and switches the parked RAM on when DroidDeck starts. A reboot stops it.
 
 * **With Magisk `su`:** Start and Stop run it directly.
-* **Without:** the app writes `Download/DDThorHelper/ddh_ramfix_start.sh` (and `_stop.sh`). Run it from
+* **Without:** the app writes `Download/ThorFixer/ddh_ramfix_start.sh` (and `_stop.sh`). Run it from
   **Settings > Handheld Settings > Run Script (as Root)**. That runner sends one line at a time, so the script
   is a list of short commands that rebuild the two files in `/data/local/tmp` from base64 pieces.
 * **Start at boot:** adds one line, `sh /data/local/tmp/ddh_ramfix.sh > /dev/null 2>&1 &`, to `/data/boot_start.sh`, which
   AYN's root service runs at every boot. It's added only once, and anything else in that file is kept. **Don't start at boot**
   removes only that line (`sed -i /ddh_ramfix.sh/d`).
 * **Log:** `ddh_ramfix.sh` copies the script's log every 10 s into the app's own folder and
-  `Download/DDThorHelper/ramfix_log.txt`. The card shows whether it is running, and **View log** shows the
+  `Download/ThorFixer/ramfix_log.txt`. The card shows whether it is running, and **View log** shows the
   latest lines.
+
+## DroidBridge Launcher file access fix (root)
+
+Files copied into `Android/data/ca.dnamobile.droidbridgelauncher` with a PC, a file manager or another app keep
+the copier as their owner. The launcher can read them but not write them, so mods can't save their configs
+(`Permission denied` / `AccessDeniedException` in the log), and packs with FerriteCore crash at Bootstrap with a
+`ClassCastException` in `StateHolderImpl.populateNeighbors`.
+
+**Fix file access** runs [`tfx_owner.sh`](app/src/main/assets/launcherfix/tfx_owner.sh) as root on that whole folder:
+
+* `chown -R` to the launcher's own user (from `/data/data/<package>`) and its Android/data group,
+* `chmod -R u+rwX,g+rwX`,
+* `restorecon -R` to put back the SELinux labels.
+
+It deletes and moves nothing. Run it again after copying more files in. With Magisk `su` it runs directly.
+Without, the app writes `Download/ThorFixer/tfx_fix_droidbridgelauncher.sh` for **Settings > Handheld Settings >
+Run Script (as Root)**, built the same way as the RAM fix's script. The result (which items it changed) is shown under
+**View result** and saved as `Download/ThorFixer/owner_fix_ca.dnamobile.droidbridgelauncher.txt`.
 
 ## Install and update with Obtainium
 

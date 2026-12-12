@@ -37,7 +37,7 @@ object CoverArt {
                 val conn = URL(pattern.format(appId)).openConnection() as HttpURLConnection
                 conn.connectTimeout = 8000
                 conn.readTimeout = 15000
-                conn.setRequestProperty("User-Agent", "DDThorHelper")
+                conn.setRequestProperty("User-Agent", "ThorFixer")
                 try {
                     if (conn.responseCode != 200 || conn.contentType?.startsWith("image/") != true) continue
                     conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }

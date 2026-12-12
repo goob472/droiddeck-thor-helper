@@ -32,7 +32,7 @@ object RamFix {
     const val BOOT = "/data/boot_start.sh"
     /** The line this app adds to it; the leading newline keeps it off a last line with no newline. */
     const val BOOT_LINE = "sh $WRAPPER > /dev/null 2>&1 &"
-    const val DOWNLOAD_DIR = "Download/DDThorHelper"
+    const val DOWNLOAD_DIR = "Download/ThorFixer"
     private const val PIECE = 76
 
     data class Scripts(val body: String, val wrapper: String)
@@ -103,7 +103,7 @@ object RamFix {
 
     // ---------- scripts for AYN's Run Script ----------
 
-    /** Writes [name] into Download/DDThorHelper and returns the name it got there. */
+    /** Writes [name] into Download/ThorFixer and returns the name it got there. */
     fun saveToDownloads(ctx: Context, name: String, lines: List<String>): String {
         val cr = ctx.contentResolver
         val coll = MediaStore.Downloads.EXTERNAL_CONTENT_URI

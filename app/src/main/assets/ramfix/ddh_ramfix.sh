@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# DD Thor Helper RAM fix. Starts AYNRAMSCRIPT's dropcache_body.sh (v7.2, MIT, see
+# ThorFixer RAM fix. Starts AYNRAMSCRIPT's dropcache_body.sh (v7.2, MIT, see
 # LICENSE-AYNRAMSCRIPT.txt) with parked RAM switched on, then copies its log every 10 s to places
 # the helper app and a file manager can read. Runs as root until the script stops or a reboot.
 # With start at boot on, /data/boot_start.sh (run as root by AYN's pservice at boot) starts it.
@@ -10,7 +10,7 @@ STOP=$T/dropcache_stop
 BOOT=/data/boot_start.sh
 APP=/data/data/com.goob.ddhelper
 OUT=$APP/files/ramfix
-DL=/data/media/0/Download/DDThorHelper
+DL=/data/media/0/Download/ThorFixer
 
 rm -rf $T/ddh
 rm -f "$STOP"

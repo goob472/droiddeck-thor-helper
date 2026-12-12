@@ -10,6 +10,8 @@
         <package android:name="com.tencent.ig" />
         <package android:name="com.antutu.benchmark.full" />
         <package android:name="com.ludashi.benchmark" />
+        <!-- Launchers the file access fix can repair. -->
+        <package android:name="ca.dnamobile.droidbridgelauncher" />
     </queries>
 
     <application

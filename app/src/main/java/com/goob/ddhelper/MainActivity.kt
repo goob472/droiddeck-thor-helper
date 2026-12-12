@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshRam()
+        refreshOwner()
     }
 
     // ---------- UI construction ----------
@@ -94,13 +95,17 @@ class MainActivity : AppCompatActivity() {
     private fun body(t: String = "", size: Float = 14f) =
         TextView(this).apply { text = t; textSize = size; setLineSpacing(0f, 1.15f) }
 
+    private fun section(t: String) = body(t, 13f).apply {
+        setTypeface(typeface, Typeface.BOLD); alpha = 0.7f; isAllCaps = true; setPadding(px(10), px(10), 0, px(2))
+    }
+
     private fun outlined(label: String) =
         MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { text = label }
 
     private fun buildUi(): View {
         // Compact top bar: title and root status on the left, the two app-level buttons on the right.
         val header = TextView(this).apply {
-            text = "DroidDeck Thor Helper"
+            text = "ThorFixer"
             textSize = 19f; setTypeface(typeface, Typeface.BOLD)
         }
         accessText = body("Checking access…", 12.5f).apply { alpha = 0.8f; maxLines = 3 }
@@ -139,7 +144,10 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(px(10), px(6), px(10), px(24))
             addView(topBar)
+            addView(section("Thor fixes"))
             addView(ramCard())
+            addView(ownerCard())
+            addView(section("DroidDeck games"))
             games.forEach { addView(gameCard(it)) }
             addView(card(logTitle, logText))
         }
@@ -396,6 +404,108 @@ class MainActivity : AppCompatActivity() {
         dlg.setOnDismissListener { refreshRam() }
         load()
         refreshRam()
+    }
+
+    // ---------- launcher file access fix (root) ----------
+
+    private val ownerTarget = OwnerFix.DROIDBRIDGE
+    private lateinit var ownerStatus: TextView
+    private lateinit var ownerBtn: MaterialButton
+
+    private fun ownerCard(): View {
+        val t = ownerTarget
+        val title = body("${t.name}: fix copied-in files (root)", 16f).apply { setTypeface(typeface, Typeface.BOLD) }
+        ownerStatus = body("Status: checking…", 12.5f).apply { alpha = 0.85f }
+        val details = body("What it does ›", 12.5f).apply { setTextColor(Color.parseColor("#4FC3F7")); setPadding(0, px(4), 0, 0) }
+        val middle = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(4), 0, px(8), 0)
+            addView(title); addView(ownerStatus); addView(details)
+            isClickable = true
+            setOnClickListener { showOwnerInfo() }
+        }
+        ownerBtn = MaterialButton(this).apply { text = "Fix file access"; withIcon(R.drawable.ic_launch); setOnClickListener { onOwnerFix() } }
+        val report = outlined("View result").apply { withIcon(R.drawable.ic_info); setOnClickListener { showOwnerReport() } }
+        val btnW = px((resources.configuration.screenWidthDp * 0.36f).toInt().coerceIn(128, 190))
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            listOf(ownerBtn, report).forEach { addView(it, LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(middle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(right)
+        }
+        return card(row, padV = 10)
+    }
+
+    private fun ownerInstalled() = runCatching { packageManager.getPackageInfo(ownerTarget.pkg, 0); true }.getOrDefault(false)
+
+    private fun refreshOwner() {
+        if (!::ownerStatus.isInitialized) return
+        val installed = ownerInstalled()
+        ownerBtn.isEnabled = installed
+        ownerStatus.text = if (!installed) "${ownerTarget.name} isn't installed."
+        else OwnerFix.summary(OwnerFix.report(this, ownerTarget))
+    }
+
+    private fun showOwnerInfo() {
+        AlertDialog.Builder(this).setTitle("Fix copied-in files")
+            .setMessage(
+                "Files you copy into ${ownerTarget.name}'s folder (Android/data/${ownerTarget.pkg}) with a PC, a file " +
+                    "manager or another app keep the copier as their owner. The launcher can read them but not write " +
+                    "them, so mods can't save their configs: you see \"Permission denied\" in the log, and packs with " +
+                    "FerriteCore crash at Bootstrap.\n\n" +
+                    "This gives every file in that folder back to the launcher, as root:\n" +
+                    "• owner and group set to the launcher's (chown)\n" +
+                    "• read/write turned on for it (chmod)\n" +
+                    "• Android's security labels restored (restorecon)\n\n" +
+                    "It deletes and moves nothing. Run it again whenever you copy more files in. Close the launcher first."
+            )
+            .setPositiveButton("OK", null).show()
+    }
+
+    private fun onOwnerFix() {
+        val t = ownerTarget
+        thread {
+            val script = OwnerFix.script(this)
+            if (RamFix.suInstalled() && RamFix.hasRoot()) {
+                log("${t.name} file fix: running as root (su)…")
+                val out = OwnerFix.runWithSu(script, t)
+                log(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "${t.name} file fix: ${it.removePrefix("RESULT: ")}" }
+                    ?: "${t.name} file fix: su refused or failed.")
+                main.post { refreshOwner(); if (out != null) showOwnerReport() }
+                return@thread
+            }
+            val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.runFile(t), OwnerFix.lines(script, t)) }
+                .getOrElse { log("${t.name} file fix: could not write to Downloads: ${it.message}"); return@thread }
+            log("${t.name} file fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
+            main.post {
+                AlertDialog.Builder(this).setTitle("Run it with the Thor's Run Script")
+                    .setMessage(
+                        "No Magisk root here, so use the Thor's own root runner:\n\n" +
+                            "1. Close ${t.name}.\n" +
+                            "2. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
+                            "3. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
+                            "4. Come back here and tap View result. A big folder can take a minute.\n\n" +
+                            "The result is also saved as ${RamFix.DOWNLOAD_DIR}/${OwnerFix.reportName(t)}."
+                    )
+                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    .setNegativeButton("Later", null).show()
+            }
+        }
+    }
+
+    private fun showOwnerReport() {
+        val r = OwnerFix.report(this, ownerTarget)
+        val text = body(r ?: "No result yet. Tap Fix file access, and if it uses Run Script, run that first.", 11.5f).apply {
+            typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(px(18), px(8), px(18), px(8))
+        }
+        AlertDialog.Builder(this).setTitle("${ownerTarget.name} file fix")
+            .setView(ScrollView(this).apply { addView(text) })
+            .setPositiveButton("Close", null).show()
+        refreshOwner()
     }
 
     private fun colorFor(id: String): Int {
