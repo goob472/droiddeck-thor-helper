@@ -60,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var accessText: TextView
+    /** Top-bar buttons that only mean something with DroidDeck installed. */
+    private val ddButtons = ArrayList<View>()
     private lateinit var logText: TextView
     private val rows = ArrayList<Row>()
 
@@ -249,8 +251,8 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(20), px(8), px(8), px(4))
             addView(vertical(text(getString(R.string.app_name), MR.style.TextAppearance_Material3_TitleLarge), accessText), LinearLayout.LayoutParams(0, wrap, 1f))
-            addView(iconBtn(R.drawable.ic_launch, "Open DroidDeck") { openDroidDeck() })
-            addView(iconBtn(R.drawable.ic_folder, "Choose DroidDeck folder") { onGrantButton() })
+            addView(iconBtn(R.drawable.ic_launch, "Open DroidDeck") { openDroidDeck() }.also { ddButtons += it })
+            addView(iconBtn(R.drawable.ic_folder, "Choose DroidDeck folder") { onGrantButton() }.also { ddButtons += it })
             addView(iconBtn(R.drawable.ic_article, "Log") { showLog() })
         }
 
@@ -263,8 +265,11 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(px(12), px(4), px(12), px(24))
             addView(banner())
+            addView(group(rootRow()).apply { layoutParams = LinearLayout.LayoutParams(match, wrap).apply { topMargin = px(12) } })
             addView(section("Thor fixes"))
-            addView(group(rootRow(), ramRow(), bootRow(), ownerRow(), loaderRow()))
+            addView(group(ramRow(), bootRow()))
+            addView(section(OwnerFix.DROIDBRIDGE.name))
+            addView(group(ownerRow(), loaderRow()))
             addView(section("DroidDeck games"))
             addView(group(*games.map { gameRow(it) }.toTypedArray()))
         }
@@ -439,14 +444,17 @@ class MainActivity : AppCompatActivity() {
             b
         }
         detailButtons(box, *buttons.toTypedArray())
-        if (!connected) box.addView(support("Choose DroidDeck's folder at the top to check the install and apply settings.").apply { setPadding(0, px(4), 0, 0) })
+        if (!connected) box.addView(support(
+            if (dd == null) "Install DroidDeck to apply these. The settings below show what they change."
+            else "Choose DroidDeck's folder (the folder button at the top) to check the install and apply settings."
+        ).apply { setPadding(0, px(4), 0, 0) })
         detailSection(box, "Best settings", describe(g.settings))
         (listOfNotNull(g.ui) + g.extras).forEach { detailSection(box, it.name, it.manual ?: describe(it)) }
         if (g.notes.isNotEmpty()) detailSection(box, "Notes", g.notes.joinToString("\n\n") { "• $it" })
         scanReports[g.id]?.let { detailSection(box, "Install check", it) }
         detailSection(
             box, "Current state",
-            if (!connected) "Choose DroidDeck's folder to read its current settings." else stateCache[g.id] ?: "Reading…",
+            when { dd == null -> "DroidDeck isn't installed."; !connected -> "Choose DroidDeck's folder to read its current settings."; else -> stateCache[g.id] ?: "Reading…" },
         )
     }
 
@@ -486,6 +494,8 @@ class MainActivity : AppCompatActivity() {
     /** Start at boot as the root script last reported it; null until it has run. */
     private var ramBootOn: Boolean? = null
     private var ramState: RamFix.Status? = null
+    /** Started or stopped but not seen yet: the wanted state, and what's being waited for. */
+    private var ramPending: Pair<Boolean, String>? = null
 
     // ---------- root access ----------
 
@@ -502,8 +512,14 @@ class MainActivity : AppCompatActivity() {
         thread {
             val st = RootCheck.check(this)
             log("Root: ${st.line}")
+            if (st.route == RootCheck.Route.HELPER) prefs.edit().putBoolean("agent_seen", true).apply()
             main.post {
-                rootStatus.text = if (st.route == RootCheck.Route.NONE) st.line else "Yes · ${st.line}"
+                rootStatus.text = when (st.route) {
+                    RootCheck.Route.SU -> "Available · su"
+                    RootCheck.Route.SHIZUKU -> "Available · Shizuku"
+                    RootCheck.Route.HELPER -> "Available · ThorFixer's root helper"
+                    RootCheck.Route.NONE -> st.line
+                }
                 refreshRam()
                 if (selected == "root") refreshDetail()
             }
@@ -515,7 +531,7 @@ class MainActivity : AppCompatActivity() {
         val ok = st != null && st.route != RootCheck.Route.NONE
         detailTitle(box, "Root access", when { st == null -> "Checking"; ok -> "Available"; else -> "Not available" },
             if (ok) Tone.GOOD else Tone.NEUTRAL, st?.line ?: "Checking…")
-        val buttons = arrayListOf(outlined("Check again", R.drawable.ic_power, "root:check") { refreshRoot() })
+        val buttons = arrayListOf(outlined("Check again", R.drawable.ic_refresh, "root:check") { refreshRoot() })
         when (st?.next) {
             "shizuku_allow" -> buttons.add(0, filled("Allow in Shizuku", R.drawable.ic_shield, "root:shizuku") {
                 pendingShizuku = { refreshRoot() }; ShizukuRoot.request()
@@ -541,7 +557,8 @@ class MainActivity : AppCompatActivity() {
                 "1. su from Magisk, KernelSU, APatch or another root manager (allow ThorFixer when it asks)\n" +
                 "2. Shizuku, when Shizuku itself runs as root\n" +
                 "3. ThorFixer's root helper: set up once with the Thor's Run Script (as Root), then it starts at every boot\n\n" +
-                "Root is used for the RAM fix and the DroidBridge fixes. The DroidDeck game settings don't need it.")
+                "Root is used for the RAM fix and the DroidBridge fixes. Without any of these, the RAM fix still works: " +
+                "ThorFixer writes a file for you to run with Run Script each time. The DroidDeck game settings don't need root.")
         rootHelperSection(box)
     }
 
@@ -549,7 +566,13 @@ class MainActivity : AppCompatActivity() {
         ramStatus = support("Checking…")
         ramSwitch = MaterialSwitch(this).apply {
             contentDescription = "RAM fix"
-            setOnCheckedChangeListener { _, on -> if (!quiet) { if (on) onRamStart() else onRamStop() } }
+            setOnCheckedChangeListener { _, on ->
+                if (quiet) return@setOnCheckedChangeListener
+                // Turned back while still waiting for a Run Script file: just stop waiting.
+                val p = ramPending
+                if (p != null && p.first != on && p.second.startsWith("Waiting")) { ramPending = null; refreshRam(); return@setOnCheckedChangeListener }
+                if (on) onRamStart() else onRamStop()
+            }
         }
         return listRow("ram", leadIcon(R.drawable.ic_memory), "RAM fix", ramStatus, ramSwitch) { select("ram") }
     }
@@ -559,7 +582,7 @@ class MainActivity : AppCompatActivity() {
             contentDescription = "Start RAM fix at boot"
             setOnCheckedChangeListener { _, on -> if (!quiet && on != (ramBootOn == true)) onRamBoot() }
         }
-        return listRow(null, leadIcon(R.drawable.ic_power), "Start RAM fix at boot", support("Starts it again after every reboot"), ramBoot) {
+        return listRow(null, leadIcon(R.drawable.ic_refresh), "Start RAM fix at boot", support("Starts it again after every reboot"), ramBoot) {
             ramBoot.toggle()
         }
     }
@@ -574,14 +597,15 @@ class MainActivity : AppCompatActivity() {
         val age = st.updated?.let { System.currentTimeMillis() / 1000 - it }
         val drops = st.log?.lines()?.count { it.contains(" drop(") } ?: 0
         return when {
-            ramRunning(st) -> "Running · log updated ${age}s ago · $drops cache drop(s)"
+            ramRunning(st) -> "Running · log updated ${age}s ago · " + dropsText(drops)
             st.running == true && age != null -> "Not running (last seen ${age / 60} min ago)"
             st.running == false -> "Stopped"
-            st.log != null -> "Log found ($drops cache drops), running state unknown"
-            RootCheck.last?.route == RootCheck.Route.NONE -> "Off · needs root (see Root access)"
+            st.log != null -> "Log found (${dropsText(drops)}), running state unknown"
             else -> "Off"
         }
     }
+
+    private fun dropsText(n: Int) = when (n) { 0 -> "no cache drops yet"; 1 -> "1 cache drop"; else -> "$n cache drops" }
 
     private fun refreshRam() {
         if (!::ramStatus.isInitialized) return
@@ -589,10 +613,11 @@ class MainActivity : AppCompatActivity() {
             val st = RamFix.status(this, allowSu = false)
             main.post {
                 ramState = st
-                ramStatus.text = ramLine(st)
+                ramPending?.let { (want, _) -> if (ramRunning(st) == want) ramPending = null }
+                ramStatus.text = ramPending?.second ?: ramLine(st)
                 ramBootOn = st.boot
                 quiet = true
-                ramSwitch.isChecked = ramRunning(st)
+                ramSwitch.isChecked = ramPending?.first ?: ramRunning(st)
                 ramBoot.isChecked = st.boot == true
                 quiet = false
                 if (selected == "ram") refreshDetail()
@@ -603,16 +628,19 @@ class MainActivity : AppCompatActivity() {
     private fun ramDetail(box: LinearLayout) {
         val st = ramState
         val running = ramRunning(st)
+        val pending = ramPending
         val line = when {
-            running -> ramLine(st!!)
-            st?.log == null -> "Needs root: Magisk, or the Thor's Run Script (as Root)."
+            pending != null -> pending.second
+            running -> ramLine(st!!).removePrefix("Running · ").replaceFirstChar { it.uppercase() }   // the chip says Running
+            st?.log == null -> null   // the chip already says Off
             else -> ramLine(st)
-        } + if (ramBootOn == true) "\nStarts at boot." else ""
-        detailTitle(box, "RAM fix", if (running) "Running" else "Off", if (running) Tone.GOOD else Tone.NEUTRAL, line)
+        }.let { l -> listOfNotNull(l, if (ramBootOn == true) "Starts at boot." else null).joinToString("\n").ifEmpty { null } }
+        val chip = when { pending?.first == true -> "Starting"; pending != null -> "Stopping"; running -> "Running"; else -> "Off" }
+        detailTitle(box, "RAM fix", chip, if (running) Tone.GOOD else Tone.NEUTRAL, line)
         detailButtons(
             box,
-            if (running) filled("Stop RAM fix", R.drawable.ic_undo, "ram:toggle") { onRamStop() }
-            else filled("Start RAM fix", R.drawable.ic_launch, "ram:toggle") { onRamStart() },
+            if (running) filled("Stop RAM fix", R.drawable.ic_power, "ram:toggle") { onRamStop() }
+            else filled("Start RAM fix", R.drawable.ic_power, "ram:toggle") { onRamStart() },
             outlined("View log", R.drawable.ic_article, "ram:log") { showRamLog() },
         )
         detailSection(box, "Recent activity", RamFix.summary(st?.log))
@@ -651,28 +679,53 @@ class MainActivity : AppCompatActivity() {
         main.post { showRootSetup(name) }
     }
 
+    /** The root helper is set up and answering (only asked when it has been seen before). */
+    private fun helperUp() = (prefs.getBoolean("agent_seen", false) || RootCheck.last?.route == RootCheck.Route.HELPER) &&
+        RootAgent.alive(this, waitMs = 5000)
+
+    /**
+     * Runs a RAM fix action without Run Script when there's a root route: su or Shizuku ([viaSu]), else
+     * ThorFixer's root helper ([mode] of its ram job). False when there's neither. Call off the main thread.
+     */
+    private fun ramWithRoot(want: Boolean?, mode: String, scripts: RamFix.Scripts?, done: String, viaSu: () -> Boolean): Boolean {
+        val ok = when {
+            RamFix.rootNow() -> viaSu()
+            helperUp() -> { scripts?.let { RamFix.stageForHelper(this, it) }; RootAgent.submit(this, "ram", listOf("RM" to mode)); true }
+            else -> return false
+        }
+        if (ok) {
+            if (want != null) main.post { ramPending = want to if (want) "Starting…" else "Stopping…"; refreshRam() }
+            say(done)
+        } else say("RAM fix: root refused or failed.")
+        main.postDelayed({ refreshRam() }, 12000)
+        main.postDelayed({ refreshRam() }, 35000)
+        return true
+    }
+
+    /** No root route: after the Run Script file is written, the row says what it's waiting for. */
+    private fun ramWaitFor(want: Boolean, file: String) = main.post {
+        ramPending = want to "Waiting for you to run $file with Run Script"
+        refreshRam()
+    }
+
     private fun onRamStart() {
         thread {
             val scripts = RamFix.scripts(this)
-            if (RamFix.rootNow()) {
-                val ok = RamFix.startWithSu(scripts)
-                say(if (ok) "RAM fix started as root (su). The log shows up within 10 seconds." else "RAM fix: su refused or failed.")
-                main.postDelayed({ refreshRam() }, 12000)
-                return@thread
-            }
+            if (ramWithRoot(true, "start", scripts, "RAM fix: starting. The log shows up within about 15 seconds.") { RamFix.startWithSu(scripts) }) return@thread
             val name = runCatching {
                 RamFix.saveToDownloads(this, RamFix.STOP_FILE, RamFix.stopLines)
                 RamFix.saveToDownloads(this, RamFix.START_FILE, RamFix.startLines(scripts))
             }.getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
+            ramWaitFor(true, name)
             main.post {
-                refreshRam()
                 runScriptDialog("Start it with the Thor's Run Script",
-                    "No Magisk root here, so use the Thor's own root runner:\n\n" +
+                    "ThorFixer has no root route yet (see Root access), so use the Thor's own root runner:\n\n" +
                         "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
                         "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
                         "3. Come back here: the RAM fix row says Running within about 15 seconds. View log shows what it does.\n\n" +
-                        "Do this again after every reboot, or turn on Start RAM fix at boot so it starts by itself.")
+                        "Do this again after every reboot, or turn on Start RAM fix at boot so it starts by itself. " +
+                        "Setting up the root helper (Root access) does away with Run Script for this.")
             }
         }
     }
@@ -682,25 +735,18 @@ class MainActivity : AppCompatActivity() {
         val on = ramBootOn != true
         thread {
             val scripts = RamFix.scripts(this)
-            if (RamFix.rootNow()) {
-                val ok = if (on) RamFix.startWithSu(scripts) && RamFix.bootWithSu(true) else RamFix.bootWithSu(false)
-                say(
-                    when {
-                        !ok -> "RAM fix: su refused or failed."
-                        on -> "RAM fix: started, and starts at every boot from now on."
-                        else -> "RAM fix: no longer starts at boot (it keeps running until it is stopped or the device reboots)."
-                    }
-                )
-                main.postDelayed({ refreshRam() }, 12000)
-                return@thread
-            }
+            if (on && ramWithRoot(true, "boot", scripts, "RAM fix: started, and starts at every boot from now on.") {
+                    RamFix.startWithSu(scripts) && RamFix.bootWithSu(true) }) return@thread
+            if (!on && ramWithRoot(null, "unboot", null,
+                    "RAM fix: no longer starts at boot (it keeps running until it is stopped or the device reboots).") {
+                    RamFix.bootWithSu(false) }) return@thread
             val name = runCatching {
                 if (on) RamFix.saveToDownloads(this, RamFix.BOOT_ON_FILE, RamFix.startLines(scripts, boot = true))
                 else RamFix.saveToDownloads(this, RamFix.BOOT_OFF_FILE, RamFix.bootOffLines)
             }.getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
             log("RAM fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
             main.post {
-                refreshRam()
+                quiet = true; ramBoot.isChecked = ramBootOn == true; quiet = false   // until the script has run
                 runScriptDialog(if (on) "Start the RAM fix at every boot" else "Stop starting it at boot",
                     "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
                         "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n\n" +
@@ -715,15 +761,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun onRamStop() {
         thread {
-            if (RamFix.rootNow()) {
-                say(if (RamFix.stopWithSu()) "RAM fix: stopping (within 30 seconds)." else "RAM fix: su refused or failed.")
-                main.postDelayed({ refreshRam() }, 35000)
-                return@thread
-            }
+            if (ramWithRoot(false, "stop", null, "RAM fix: stopping (within 30 seconds).") { RamFix.stopWithSu() }) return@thread
             val name = runCatching { RamFix.saveToDownloads(this, RamFix.STOP_FILE, RamFix.stopLines) }
                 .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
+            ramWaitFor(false, name)
             main.post {
-                refreshRam()
                 runScriptDialog("Stop the RAM fix", "In Settings > Handheld Settings > Run Script (as Root), pick " +
                     "${RamFix.DOWNLOAD_DIR}/$name. It stops within 30 seconds." + if (ramBootOn == true) " Start at boot is on, " +
                     "so it starts again after the next reboot; turn off Start RAM fix at boot to change that." else " A reboot also stops it.")
@@ -766,7 +808,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun ownerRow(): View {
         ownerStatus = support("Checking…")
-        return listRow("owner", leadIcon(R.drawable.ic_build), "${ownerTarget.name} file access", ownerStatus, chevron()) { select("owner") }
+        return listRow("owner", leadIcon(R.drawable.ic_lock_open), "Fix file access", ownerStatus, chevron()) { select("owner") }
     }
 
     private fun ownerInstalled(): Boolean {
@@ -774,7 +816,7 @@ class MainActivity : AppCompatActivity() {
         return ownerFound != null
     }
 
-    private fun ownerLine() = if (!ownerInstalled()) "Not detected · the fix can still run and checks as root"
+    private fun ownerLine() = if (!ownerInstalled()) "Not detected (it can still run and checks as root)"
         else OwnerFix.summary(OwnerFix.report(this, ownerTarget))
 
     private fun refreshOwner() {
@@ -795,7 +837,6 @@ class MainActivity : AppCompatActivity() {
             outlined("View result", R.drawable.ic_article, "owner:result") { showOwnerReport() },
         )
         if (!installed) detailSection(box, "Detection", OwnerFix.diagnose(this, OwnerFix.DROIDBRIDGE))
-        rootHelperSection(box)
         detailSection(
             box, "What it does",
             "Files you copy into ${t.name}'s folder (Android/data/${t.pkg}) with a PC, a file manager or another app " +
@@ -913,8 +954,8 @@ class MainActivity : AppCompatActivity() {
     private fun rootHelperSection(box: LinearLayout) {
         if (!prefs.getBoolean("agent_seen", false)) return
         detailSection(box, "Root helper",
-            "Without Magisk, ThorFixer runs these fixes through its root helper, which starts at every boot. " +
-                "Remove it if you stop using these fixes.")
+            "Set up on this Thor: it runs ThorFixer's root jobs and starts at every boot. Remove it if you stop " +
+                "using ThorFixer's root fixes.")
         detailButtons(box, outlined("Remove root helper", R.drawable.ic_undo, "agent:remove") {
             thread {
                 say("Removing the root helper…")
@@ -930,7 +971,7 @@ class MainActivity : AppCompatActivity() {
     private fun showRootSetup(name: String) {
         MaterialAlertDialogBuilder(this).setTitle("One-time setup")
             .setMessage(
-                "No Magisk here, so ThorFixer uses a small root helper started by the Thor's own root runner. " +
+                "ThorFixer found no su or Shizuku root, so it uses a small root helper started by the Thor's own root runner. " +
                     "Set it up once:\n\n" +
                     "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
                     "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
@@ -990,7 +1031,6 @@ class MainActivity : AppCompatActivity() {
             filled("Repair NeoForge", R.drawable.ic_build, "loader:run") { askNeoForgeVersion() },
             outlined("View result", R.drawable.ic_article, "loader:result") { showLoaderReport() },
         )
-        rootHelperSection(box)
         detailSection(
             box, "What it does",
             "NeoForge's installer has to build some files on the device itself: the patched Minecraft client jars " +
@@ -1078,18 +1118,14 @@ class MainActivity : AppCompatActivity() {
         for (r in rows) {
             val scanned = installs.containsKey(r.game.id)
             val installed = installs[r.game.id] != null
-            val states = r.game.packs.map { pack ->
-                val on = isApplied(r.game, pack)
+            // Only what's been done (or needs an update); "not applied" for every pack was noise.
+            val states = r.game.packs.filter { it.manual == null && isApplied(r.game, it) }.map { pack ->
                 val label = if (pack.kind == Pack.SETTINGS) "Settings" else pack.short.replaceFirstChar { it.uppercase() }
-                "$label " + when {
-                    pack.manual != null -> "in-game"
-                    on && isOutdated(r.game, pack) -> "update available"
-                    on -> "applied"
-                    else -> if (pack.kind == Pack.SETTINGS) "not applied" else "off"
-                }
+                "$label " + if (isOutdated(r.game, pack)) "update available" else "applied"
             }
             val install = when {
-                !scanned -> "Not checked"
+                dd == null -> "Needs DroidDeck"
+                !scanned -> "Not checked yet"
                 installed -> "Installed"
                 else -> "Not installed"
             }
@@ -1168,10 +1204,12 @@ class MainActivity : AppCompatActivity() {
         val d = DroidDeck.detect(this).firstOrNull()
         if (d == null) {
             accessText.text = "DroidDeck isn't installed"
+            ddButtons.forEach { it.visibility = View.GONE }
             setBanner("DroidDeck isn't installed. Install it and set up its Linux runtime to use the game settings.", null)
             return
         }
         dd = d
+        ddButtons.forEach { it.visibility = View.VISIBLE }
         val saved = accessPrefs.getString("tree:${d.pkg}", null)?.let(Uri::parse)
         if (saved != null && hasPersistedGrant(saved)) {
             connect(d, saved); return

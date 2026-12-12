@@ -228,7 +228,8 @@ The helper only watches ThorFixer's own `Android/data/com.goob.ddhelper/files/ro
 to. It looks for `job_<action>.args` files and accepts only the known actions (`owner`, `neoforge`, `ping`). Every value
 must be a plain word, and the package must be DroidBridge's. It runs the scripts ThorFixer keeps in that folder, so
 ThorFixer updates reach it without another setup, and it updates itself from there the same way. ThorFixer waits for
-each job's report and shows it. The helper only takes jobs from the ThorFixer that set it up (its user id is saved at setup). If that app is
+each job's report and shows it. With the helper set up, the RAM fix also starts, stops and turns start-at-boot on or off through it, with no
+Run Script file each time. The helper only takes jobs from the ThorFixer that set it up (its user id is saved at setup). If that app is
 gone and another one has its package name, the helper removes itself. **Remove root helper**, in the DroidBridge
 fixes' details, takes it out of boot and stops it; so does `sh /data/local/tmp/tfx_agent.sh uninstall` as root.
 

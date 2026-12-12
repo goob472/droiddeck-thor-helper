@@ -74,6 +74,15 @@ object RamFix {
         else RunScript.bundle(parts, start)
     }
 
+    /** Puts the scripts where ThorFixer's root helper copies them from for its "ram" job. */
+    fun stageForHelper(ctx: Context, s: Scripts) {
+        val d = File(RootAgent.dir(ctx), "ramfiles").apply { mkdirs() }
+        listOf(BODY to s.body, WRAPPER to s.wrapper, TUNING to s.tuning, CONF to s.conf).forEach { (path, text) ->
+            val f = File(d, path.substringAfterLast('/'))
+            File(d, f.name + ".part").apply { writeText(text); renameTo(f) }
+        }
+    }
+
     val stopLines = listOf("touch $STOP")
 
     /** Takes this app's line out of /data/boot_start.sh and leaves the rest of it alone. */
