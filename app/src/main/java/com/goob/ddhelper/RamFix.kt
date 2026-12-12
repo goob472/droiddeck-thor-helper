@@ -36,7 +36,8 @@ object RamFix {
     private const val PIECE = 76
 
     const val TUNING = "$TMP/dropcache_tuning.sh"
-    const val CONF = "$TMP/dropcache.conf"
+    /** ThorFixer's part of dropcache.conf; the wrapper merges it into the shared file. */
+    const val CONF = "$TMP/dropcache.conf.tfx"
 
     /** AynRamScript's engine and tuning, ThorFixer's wrapper, and the dropcache.conf it writes. */
     data class Scripts(val body: String, val wrapper: String, val tuning: String, val conf: String)
@@ -56,7 +57,7 @@ object RamFix {
         ctx.assets.open("ramfix/ddh_ramfix.sh").bufferedReader().readText(),
         ctx.assets.open("ramfix/dropcache_tuning.sh").bufferedReader().readText(),
         conf(apps(ctx)),
-    )
+    ).also { RootAgent.dir(ctx) }   // the folder the wrapper also copies its state and log to
 
     private fun hash(s: Scripts) = MessageDigest.getInstance("SHA-256")
         .digest(listOf(s.body, s.wrapper, s.tuning, s.conf).joinToString("\u0000").toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
@@ -68,18 +69,20 @@ object RamFix {
     fun startLines(s: Scripts, boot: Boolean = false): List<String> {
         val dir = "$TMP/ddh/${hash(s)}"
         val out = arrayListOf("mkdir -p $dir")
-        fun pieces(prefix: String, text: String) =
-            Base64.getEncoder().encodeToString(text.toByteArray()).chunked(PIECE).forEachIndexed { i, p ->
+        fun pieces(prefix: String, bytes: ByteArray) =
+            Base64.getEncoder().encodeToString(bytes).chunked(PIECE).forEachIndexed { i, p ->
                 out += "echo $p > $dir/$prefix%03d".format(i)
             }
-        pieces("b", s.body)
+        fun pieces(prefix: String, text: String) = pieces(prefix, text.toByteArray())
+        // AynRamScript 9.0's engine is about 35 KB: gzipped, the Run Script file is about a third as long.
+        pieces("b", gzip(s.body))
         pieces("w", s.wrapper)
-        pieces("t", s.tuning)
+        pieces("t", gzip(s.tuning))
         pieces("c", s.conf)
         if (boot) pieces("x", "\n$BOOT_LINE\n")
-        out += "cat $dir/b* | base64 -d > $BODY"
+        out += "cat $dir/b* | base64 -d | gzip -d > $BODY"
         out += "cat $dir/w* | base64 -d > $WRAPPER"
-        out += "cat $dir/t* | base64 -d > $TUNING"
+        out += "cat $dir/t* | base64 -d | gzip -d > $TUNING"
         out += "cat $dir/c* | base64 -d > $CONF"
         if (boot) out += "grep -q ddh_ramfix.sh $BOOT || cat $dir/x* | base64 -d >> $BOOT"
         out += "sh $WRAPPER > /dev/null 2>&1 &"
@@ -87,6 +90,10 @@ object RamFix {
     }
 
     val stopLines = listOf("touch $STOP")
+
+    fun gzip(text: String): ByteArray = java.io.ByteArrayOutputStream().also { b ->
+        java.util.zip.GZIPOutputStream(b).use { it.write(text.toByteArray()) }
+    }.toByteArray()
 
     /** Takes this app's line out of /data/boot_start.sh and leaves the rest of it alone. */
     val bootOffLines = listOf("sed -i /ddh_ramfix.sh/d $BOOT")
@@ -153,17 +160,22 @@ object RamFix {
     // ---------- status and log ----------
 
     /** [boot]: whether /data/boot_start.sh starts the fix, as the root script last saw it (null = unknown). */
-    data class Status(val running: Boolean?, val updated: Long?, val detail: String, val log: String?, val source: String, val boot: Boolean? = null)
+    /** [upstream]: AynRamScript's own copy is installed too (they share /data/local/tmp). */
+    data class Status(val running: Boolean?, val updated: Long?, val detail: String, val log: String?, val source: String, val boot: Boolean? = null, val upstream: Boolean = false)
 
     /** Reads the copies the root script keeps in this app's folder, else the original log. */
     fun status(ctx: Context, allowSu: Boolean): Status {
-        val dir = File(ctx.filesDir, "ramfix")
-        val state = runCatching { File(dir, "state.txt").readText().trim() }.getOrNull()
-        val log = runCatching { File(dir, "log.txt").readText() }.getOrNull()
+        // The wrapper keeps copies in this app's private folder and in its Android/data folder (the only
+        // one some root runners can write); the newer one counts.
+        val dir = listOfNotNull(File(ctx.filesDir, "ramfix"), ctx.getExternalFilesDir(null)?.let { File(it, "root/ramfix") })
+            .filter { File(it, "state.txt").isFile }.maxByOrNull { File(it, "state.txt").lastModified() }
+        val state = dir?.let { d -> runCatching { File(d, "state.txt").readText().trim() }.getOrNull() }
+        val log = dir?.let { d -> runCatching { File(d, "log.txt").readText() }.getOrNull() }
         if (state != null) {
             val f = state.split('|')
             val boot = f.firstOrNull { it.startsWith("boot=") }?.removePrefix("boot=")?.let { it == "1" }
-            return Status(f[0].startsWith("running"), f.getOrNull(1)?.toLongOrNull(), f[0], log, "copied from $LOG", boot)
+            val up = f.any { it == "upstream=1" }
+            return Status(f[0].startsWith("running"), f.getOrNull(1)?.toLongOrNull(), f[0], log, "copied from $LOG", boot, up)
         }
         runCatching { File(LOG).readText() }.getOrNull()?.let { return Status(null, null, "log readable, state unknown", it, LOG) }
         if (allowSu) su("tail -c 65536 $LOG")?.let { return Status(null, null, "log read through su", it, LOG) }

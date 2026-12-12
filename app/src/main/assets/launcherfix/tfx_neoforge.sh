@@ -44,10 +44,15 @@ save() {
   done
 }
 
+# The Minecraft+MCP version this NeoForge patches (for example 1.21.1-20240808.144430), from the
+# installer's own profile, so only this version's patched client jars count.
+MCP=$(unzip -p "$JAR" install_profile.json 2>/dev/null | tr -d ' \n' | grep -o '"MCP_VERSION":{"client":"[^"]*' | sed "s/.*\"//; s/'//g")
+case $MCP in ''|*[!A-Za-z0-9._-]*) MCP='*' ;; esac
+
 generated() {
-  # Prints the generated jars that exist and aren't empty.
+  # Prints this version's generated jars that exist and aren't empty.
   for f in "$NFL/neoforge-$NV-client.jar" "$NFL/neoforge-$NV-universal.jar" \
-      $MC/libraries/net/minecraft/client/*/client-*-srg.jar $MC/libraries/net/minecraft/client/*/client-*-extra.jar; do
+      $MC/libraries/net/minecraft/client/$MCP/client-$MCP-srg.jar $MC/libraries/net/minecraft/client/$MCP/client-$MCP-extra.jar; do
     [ -s "$f" ] && echo "  ${f#$MC/libraries/}"
   done
 }
@@ -67,19 +72,17 @@ repair() {
     echo "RESULT: Java isn't in ThorFixer's folder ($JA). Tap Repair NeoForge in ThorFixer again."
     return
   fi
+  echo "Minecraft client version: ${MCP/\*/unknown}"
   echo "generated jars before:"; generated
-  # Unpack Java once per download (the marker is the archive's size and time).
-  mark="$(stat -c '%s %Y' "$JZ")"
-  if [ ! -x $J/bin/java ] || [ "$(cat $J/.tfx 2>/dev/null)" != "$mark" ]; then
-    echo "unpacking Java from $JA…"
-    rm -rf $J; mkdir -p $J
-    if ! tar xzf "$JZ" -C $J; then
-      echo "RESULT: couldn't unpack $JA. Tap Repair NeoForge again to download it fresh."
-      return
-    fi
-    chmod -R 755 $J/bin $J/lib/jspawnhelper $J/lib/jexec 2>/dev/null
-    echo "$mark" > $J/.tfx
+  # Java is unpacked for this run and removed afterwards (about 135 MB).
+  echo "unpacking Java from $JA…"
+  rm -rf $J; mkdir -p $J
+  if ! tar xzf "$JZ" -C $J; then
+    rm -rf $J
+    echo "RESULT: couldn't unpack $JA. Tap Repair NeoForge again to download it fresh."
+    return
   fi
+  chmod -R 755 $J/bin $J/lib/jspawnhelper $J/lib/jexec 2>/dev/null
   L=$J/lib
   # On arm64 Android tags heap pointers in programs started from a shell, and OpenJDK aborts on them
   # (exit 134/135). DroidBridge preloads its libdisable_heap_tagging.so into its installer to turn that off;
@@ -114,15 +117,17 @@ repair() {
   echo "--- installer log (last 25 lines)"
   grep -v -E "^[[:space:]]+at |Downloading|Checksum|Considering|File exists|^  [^ ]+\.class$|^  [^ ]+/$" $W/installer.log | tail -n 25 | cut -c1-200
   cp $W/installer.log $OUT/neoforge_installer_$DP.log 2>/dev/null
+  cp $W/installer.log $X/neoforge_installer_$DP.log 2>/dev/null && chmod 644 $X/neoforge_installer_$DP.log
   [ -n "$made_profile" ] && rm -f $MC/launcher_profiles.json $MC/launcher_profiles.json.bak 2>/dev/null
   [ -n "$made_version" ] && rm -rf $MC/versions/neoforge-$NV
-  rm -rf $W
+  rm -rf $W $J
   echo "--- generated jars after:"; got=$(generated); echo "$got"
   echo "--- giving DroidBridge its files"
   own=$(sh $T/tfx_owner.sh "$DP" "$DU" "$ME" 2>&1)
   echo "$own" | grep -v "^  " | grep -v "^RESULT: "
   ores=$(echo "$own" | grep "^RESULT: " | tail -n 1 | sed 's/^RESULT: //')
   n=$(echo "$got" | grep -c -E "srg.jar|extra.jar|-client.jar|-universal.jar")
+  [ "$MCP" = '*' ] && [ "$n" -gt 4 ] && n=4
   if [ "$rc" = 0 ] && [ "$n" -ge 4 ]; then
     echo "RESULT: done. NeoForge $NV is fully installed ($n generated jars). Ownership: $ores"
   elif [ "$rc" = 0 ]; then
@@ -133,6 +138,19 @@ repair() {
     echo "RESULT: the installer failed (exit code $rc); see its log above. Ownership: $ores"
   fi
 }
+
+# One run at a time: two would share the work folder and the unpacked Java.
+LK=$T/tfx_nf.lock
+if ! mkdir $LK 2>/dev/null; then
+  op=$(cat $LK/pid 2>/dev/null)
+  if [ -n "$op" ] && grep -q tfx_neoforge "/proc/$op/cmdline" 2>/dev/null; then
+    echo "RESULT: a NeoForge repair is already running (pid $op). Wait for it to finish."
+    exit 0
+  fi
+  rm -rf $LK; mkdir $LK
+fi
+echo $$ > $LK/pid
+trap 'rm -rf $LK' EXIT
 
 save "$(date '+%m-%d %T') NeoForge $NV repair is running… check again in a few minutes.
 RESULT: still running"

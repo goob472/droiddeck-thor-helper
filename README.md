@@ -163,7 +163,7 @@ It runs as root, in plus mode, while DroidDeck (or DroidBridge Launcher, when in
 * It gives that RAM back about 30 s after the game closes, or when stopped, so Qualcomm's power saving can park it
   again during sleep.
 
-ThorFixer writes its `dropcache.conf`: the apps to watch, plus `NOTIFY=off`, since ThorFixer shows the state instead of
+ThorFixer writes its part of `dropcache.conf` (merged in, so other settings already there are kept): the apps to watch, plus `NOTIFY=off`, since ThorFixer shows the state instead of
 AynRamScript's own notification. Starting stops any copy that's already running first, like AynRamScript's own start
 does. Stop also sends TERM, so it doesn't wait out a 30 s idle check. A reboot stops it.
 
@@ -224,7 +224,9 @@ The helper only watches ThorFixer's own `Android/data/com.goob.ddhelper/files/ro
 to. It looks for `job_<action>.args` files and accepts only the known actions (`owner`, `neoforge`, `ping`). Every value
 must be a plain word, and the package must be DroidBridge's. It runs the scripts ThorFixer keeps in that folder, so
 ThorFixer updates reach it without another setup, and it updates itself from there the same way. ThorFixer waits for
-each job's report and shows it. To remove the helper, run `sh /data/local/tmp/tfx_agent.sh uninstall` as root.
+each job's report and shows it. The helper only takes jobs from the ThorFixer that set it up (its user id is saved at setup). If that app is
+gone and another one has its package name, the helper removes itself. **Remove root helper**, in the DroidBridge
+fixes' details, takes it out of boot and stops it; so does `sh /data/local/tmp/tfx_agent.sh uninstall` as root.
 
 ## Repair NeoForge install (root)
 

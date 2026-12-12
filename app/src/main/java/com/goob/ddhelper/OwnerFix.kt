@@ -164,15 +164,18 @@ object OwnerFix {
         if (!validVersion(v)) error("\"$v\" isn't a NeoForge version like $NF_DEFAULT.")
         val dir = RootAgent.dir(ctx)
         val prefs = ctx.getSharedPreferences("thorfixer", Context.MODE_PRIVATE)
-        val want = get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
-            ?: error("NeoForge $v wasn't found on maven.neoforged.net. Check the version number.")
         val inst = File(dir, installerName(v))
-        if (!inst.isFile || sha256(inst) != want) {
+        // Already downloaded and checked: no network needed.
+        val kept = prefs.getString("nf_sha_$v", null)?.takeIf { inst.isFile && sha256(inst) == it }
+        val want = kept ?: get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
+            ?: error("NeoForge $v wasn't found on maven.neoforged.net (or there's no internet). Check the version number.")
+        if (kept == null && (!inst.isFile || sha256(inst) != want)) {
             status("Downloading the NeoForge $v installer…")
             val bytes = get(installerUrl(v)) ?: error("Couldn't download the NeoForge $v installer.")
             if (ModDownload.sha256(bytes) != want) error("The NeoForge $v installer download didn't match its checksum.")
             File(dir, inst.name + ".part").apply { writeBytes(bytes); renameTo(inst) }
         }
+        prefs.edit().putString("nf_sha_$v", want).apply()
         val jre = jreFor() ?: error("No Java build for this device's CPU.")
         val jf = File(dir, jre.file)
         // The repacked .tar.gz has no published checksum; remember the one this app wrote.
@@ -185,7 +188,14 @@ object OwnerFix {
                 c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 16) } }
             } finally { c.disconnect() }
             try {
-                if (sha256(tmp) != jre.sha256) error("The Java download didn't match its checksum.")
+                val got = sha256(tmp)
+                if (got != jre.sha256) {
+                    // The publisher has replaced this file under the same release before. Accept a new one only
+                    // if it matches the checksum GitHub itself publishes for the asset.
+                    val gh = githubDigest(jre)
+                    if (gh == null || got != gh) error("The Java download didn't match its checksum.")
+                    status("Java was updated by its publisher; it matches GitHub's checksum.")
+                }
                 status("Unpacking Java…")
                 val part = File(dir, jf.name + ".part")
                 org.tukaani.xz.XZInputStream(tmp.inputStream().buffered(1 shl 16)).use { xz ->
@@ -226,6 +236,28 @@ object OwnerFix {
         out.delete()
         "${t.name} has no $NOTAG for $abi"
     }.getOrElse { "couldn't copy $NOTAG: ${it.message}" }
+
+    /** The SHA-256 GitHub publishes for the Java release asset, or null. */
+    private fun githubDigest(jre: Jre): String? = runCatching {
+        val json = get("https://api.github.com/repos/AngelAuraMC/angelauramc-openjdk-build/releases/tags/download_jre21")
+            ?.toString(Charsets.UTF_8) ?: return null
+        val assets = org.json.JSONObject(json).getJSONArray("assets")
+        (0 until assets.length()).map { assets.getJSONObject(it) }
+            .firstOrNull { it.optString("name") == "jre21-android-${jre.abi}.tar.xz" }
+            ?.optString("digest")?.removePrefix("sha256:")?.lowercase()?.takeIf { it.length == 64 }
+    }.getOrNull()
+
+    /**
+     * After a successful repair: deletes the installer, Java and the preload library from this app's folder
+     * (about 56 MB). A later repair downloads them again.
+     */
+    fun cleanupIfDone(ctx: Context, t: Target) {
+        val r = readReport(ctx, nfReportName(t)) ?: return
+        if (r.lines().lastOrNull { it.startsWith("RESULT: ") }?.startsWith("RESULT: done") != true) return
+        RootAgent.dir(ctx).listFiles()?.filter {
+            it.name.endsWith("-installer.jar") || it.name.startsWith("tfx_jre21-") || it.name == NOTAG
+        }?.forEach { it.delete() }
+    }
 
     /** NeoForge version, the launcher's package, its user id and ThorFixer's (when Android knows them), then the files. */
     fun nfArgs(ctx: Context, v: String, t: Target, f: Files): List<String> {

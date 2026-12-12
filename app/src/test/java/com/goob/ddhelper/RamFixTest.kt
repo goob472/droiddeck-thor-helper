@@ -30,15 +30,20 @@ class RamFixTest {
         assertTrue(lines.all { it.length <= 120 && '\n' !in it && '\'' !in it && '"' !in it })
         assertTrue(lines.first().startsWith("mkdir -p /data/local/tmp/ddh/"))
         assertEquals("sh /data/local/tmp/ddh_ramfix.sh > /dev/null 2>&1 &", lines.last())
-        fun rebuild(prefix: String) = lines.filter { it.startsWith("echo ") && Regex("/$prefix\\d{3}$").containsMatchIn(it) }
+        fun raw(prefix: String) = lines.filter { it.startsWith("echo ") && Regex("/$prefix\\d{3}$").containsMatchIn(it) }
             .sortedBy { it.substringAfterLast('/') }
             .joinToString("") { it.removePrefix("echo ").substringBefore(" >") }
-            .let { String(Base64.getDecoder().decode(it)) }
-        assertEquals(scripts.body, rebuild("b"))
+            .let { Base64.getDecoder().decode(it) }
+        fun rebuild(prefix: String) = String(raw(prefix))
+        fun gunzip(prefix: String) = String(java.util.zip.GZIPInputStream(raw(prefix).inputStream()).readBytes())
+        assertEquals(scripts.body, gunzip("b"))
         assertEquals(scripts.wrapper, rebuild("w"))
-        assertEquals(scripts.tuning, rebuild("t"))
+        assertEquals(scripts.tuning, gunzip("t"))
         assertEquals(scripts.conf, rebuild("c"))
-        assertTrue(lines.contains(lines.first().removePrefix("mkdir -p ").let { "cat $it/c* | base64 -d > /data/local/tmp/dropcache.conf" }))
+        val dir = lines.first().removePrefix("mkdir -p ")
+        assertTrue(lines.contains("cat $dir/b* | base64 -d | gzip -d > /data/local/tmp/dropcache_body.sh"))
+        assertTrue(lines.contains("cat $dir/c* | base64 -d > /data/local/tmp/dropcache.conf.tfx"))
+        assertTrue("${lines.size} lines", lines.size < 330)
     }
 
     /** The conf passes AynRamScript's own checks: only APPS and NOTIFY, plain package names. */

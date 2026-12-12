@@ -8,24 +8,34 @@
 T=/data/local/tmp
 SELF=$T/tfx_agent.sh
 PID=$T/tfx_agent.pid
+OWNER=$T/tfx_agent.uid            # ThorFixer's user id when the helper was set up
 BOOT=/data/boot_start.sh
 APPX=/data/media/0/Android/data/com.goob.ddhelper
 X=$APPX/files/root
 
+# Is this process id a running copy of the helper? A pid saved before a reboot can belong to any
+# program afterwards, so the command line is checked too.
+ours() { [ -n "$1" ] && [ "$1" != $$ ] && grep -q tfx_agent "/proc/$1/cmdline" 2>/dev/null; }
+
+uninstall() {
+  sed -i /tfx_agent.sh/d $BOOT 2>/dev/null
+  old=$(cat $PID 2>/dev/null); ours "$old" && kill "$old" 2>/dev/null
+  rm -f $PID $OWNER $SELF $X/agent_busy
+  exit 0
+}
+
 if [ "$1" = install ]; then
   grep -q tfx_agent.sh $BOOT 2>/dev/null || printf '\nsh %s > /dev/null 2>&1 &\n' $SELF >> $BOOT
+  case $2 in ''|*[!0-9]*) ;; *) echo "$2" > $OWNER ;; esac
 fi
-if [ "$1" = uninstall ]; then
-  sed -i /tfx_agent.sh/d $BOOT 2>/dev/null
-  old=$(cat $PID 2>/dev/null); [ -n "$old" ] && kill "$old" 2>/dev/null
-  rm -f $PID $SELF; exit 0
-fi
+[ "$1" = uninstall ] && uninstall
 # One copy at a time: a newer start (setup, or an update below) replaces the running one.
 old=$(cat $PID 2>/dev/null)
-if [ -n "$old" ] && [ "$old" != $$ ] && kill -0 "$old" 2>/dev/null; then
+if ours "$old"; then
   case $1 in install|restart) kill "$old" 2>/dev/null ;; *) exit 0 ;; esac
 fi
 echo $$ > $PID
+rm -f $X/agent_busy 2>/dev/null    # left over if a job was cut short by a reboot
 
 ok() { case $1 in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac; return 0; }
 
@@ -59,6 +69,18 @@ job() {
 while true; do
   for j in $X/job_*.args; do
     [ -f "$j" ] || continue
+    # Only the ThorFixer it was set up for: if that app was uninstalled and another one now has its
+    # package name (a new user id), the helper removes itself instead of taking its jobs.
+    # (A helper set up before this check existed records the user id it sees at its first job.)
+    want=$(cat $OWNER 2>/dev/null); have=$(stat -c %u $APPX 2>/dev/null)
+    [ -z "$want" ] && [ -n "$have" ] && { echo "$have" > $OWNER; want=$have; }
+    if [ -n "$want" ] && [ "$have" != "$want" ]; then
+      rm -f "$j"; uninstall
+    fi
+    # ThorFixer's Remove root helper button.
+    if [ "$j" = $X/job_uninstall.args ]; then
+      rm -f "$j"; echo "uninstall $(date +%s) done removed" > $X/agent_last; give $X/agent_last; uninstall
+    fi
     # A newer helper from ThorFixer replaces this one; the job waits for it.
     if [ -s $X/tfx_agent.sh ] && ! cmp -s $X/tfx_agent.sh $SELF; then
       cp -f $X/tfx_agent.sh $SELF && chmod 644 $SELF && exec sh $SELF restart

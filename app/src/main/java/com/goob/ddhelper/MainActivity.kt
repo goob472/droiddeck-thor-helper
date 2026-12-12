@@ -559,6 +559,10 @@ class MainActivity : AppCompatActivity() {
             outlined("View log", R.drawable.ic_article, "ram:log") { showRamLog() },
         )
         detailSection(box, "Recent activity", RamFix.summary(st?.log))
+        if (st?.upstream == true) detailSection(box, "AynRamScript is installed too",
+            "AynRamScript's own copy is also set up on this Thor. Both use the same files, so only one runs at a " +
+                "time, and whichever started last decides which apps are watched. ThorFixer keeps any other settings " +
+                "you made for AynRamScript (limits and so on).")
         detailSection(
             box, "What it does",
             "On the AYN Thor, DroidDeck can be killed by Android's memory guard (lmkd) on loading screens even with " +
@@ -730,6 +734,7 @@ class MainActivity : AppCompatActivity() {
             outlined("View result", R.drawable.ic_article, "owner:result") { showOwnerReport() },
         )
         if (!installed) detailSection(box, "Detection", OwnerFix.diagnose(this, OwnerFix.DROIDBRIDGE))
+        rootHelperSection(box)
         detailSection(
             box, "What it does",
             "Files you copy into ${t.name}'s folder (Android/data/${t.pkg}) with a PC, a file manager or another app " +
@@ -796,15 +801,22 @@ class MainActivity : AppCompatActivity() {
             say("Shizuku is running as the adb user, not root, so it can't do this. Using the root helper instead.")
         }
         if (RamFix.suInstalled() && RamFix.hasRoot()) {
-            log("$label: running as root (${if (ShizukuRoot.ready()) "Shizuku" else "su"})…")
-            say("$label is running…")
-            val out = viaSu()
-            say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "$label: ${it.removePrefix("RESULT: ")}" }
-                ?: "$label: su refused or failed.")
-            main.post { refreshOwner(); if (out != null) show() }
+            // One root job at a time on every route: two NeoForge runs would share a work folder.
+            if (rootBusy) { say("Another root job is still running. Try again when it's done."); return }
+            rootBusy = true
+            try {
+                log("$label: running as root (${if (ShizukuRoot.ready()) "Shizuku" else "su"})…")
+                say("$label is running…")
+                val out = viaSu()
+                say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "$label: ${it.removePrefix("RESULT: ")}" }
+                    ?: "$label: su refused or failed.")
+                main.post { refreshOwner(); if (out != null) show() }
+            } finally { rootBusy = false }
             return
         }
-        if (!RootAgent.alive(this)) {
+        if (rootBusy) { say("Another root job is still running. Try again when it's done."); return }
+        if (RootAgent.alive(this)) prefs.edit().putBoolean("agent_seen", true).apply()
+        else {
             log("$label: the root helper isn't running; asking for its one-time setup")
             pendingRoot = { thread { rootJob(label, action, args, report, timeoutMin, viaSu, show) } }
             val name = runCatching { RamFix.saveToDownloads(this, RootAgent.SETUP_FILE, RootAgent.setupLines(this)) }
@@ -812,7 +824,6 @@ class MainActivity : AppCompatActivity() {
             main.post { showRootSetup(name) }
             return
         }
-        if (rootBusy) { say("Another root job is still running. Try again when it's done."); return }
         rootBusy = true
         try {
             val since = System.currentTimeMillis()
@@ -820,7 +831,7 @@ class MainActivity : AppCompatActivity() {
             log("$label: handed to the root helper")
             say("$label is running…")
             main.post { refreshOwner() }
-            val out = RootAgent.await(this, report, since, timeoutMin) { min -> say("$label is still running ($min min)…") }
+            val out = RootAgent.await(this, action, report, since, timeoutMin) { min -> say("$label is still running ($min min)…") }
             if (out == null) {
                 say("$label hasn't finished after $timeoutMin minutes. Tap View result later.")
             } else {
@@ -828,6 +839,24 @@ class MainActivity : AppCompatActivity() {
                 main.post { refreshOwner(); show() }
             }
         } finally { rootBusy = false }
+    }
+
+    /** "Root helper" section with a Remove button, once this app has used the helper. */
+    private fun rootHelperSection(box: LinearLayout) {
+        if (!prefs.getBoolean("agent_seen", false)) return
+        detailSection(box, "Root helper",
+            "Without Magisk, ThorFixer runs these fixes through its root helper, which starts at every boot. " +
+                "Remove it if you stop using these fixes.")
+        detailButtons(box, outlined("Remove root helper", R.drawable.ic_undo, "agent:remove") {
+            thread {
+                say("Removing the root helper…")
+                if (RootAgent.remove(this)) {
+                    prefs.edit().putBoolean("agent_seen", false).apply()
+                    say("Root helper removed. It no longer starts at boot.")
+                    main.post { refreshDetail() }
+                } else say("The root helper didn't answer. If it isn't running, there's nothing to remove.")
+            }
+        })
     }
 
     private fun showRootSetup(name: String) {
@@ -893,6 +922,7 @@ class MainActivity : AppCompatActivity() {
             filled("Repair NeoForge", R.drawable.ic_build, "loader:run") { askNeoForgeVersion() },
             outlined("View result", R.drawable.ic_article, "loader:result") { showLoaderReport() },
         )
+        rootHelperSection(box)
         detailSection(
             box, "What it does",
             "NeoForge's installer has to build some files on the device itself: the patched Minecraft client jars " +
@@ -901,7 +931,7 @@ class MainActivity : AppCompatActivity() {
                 "the game stops at the loading screen with \"No value present\".\n\n" +
                 "This does that install properly, as root:\n" +
                 "• downloads the official NeoForge installer from maven.neoforged.net, and the same Android build of Java 21 " +
-                "${t.name} uses (both checked against their SHA-256, about 36 MB the first time, kept in ${RamFix.DOWNLOAD_DIR})\n" +
+                "${t.name} uses (both checked against their SHA-256, about 36 MB, deleted again once the repair succeeds)\n" +
                 "• runs the installer with that Java, straight into ${t.name}'s .minecraft folder, outside the app's restrictions\n" +
                 "• removes the desktop-launcher leftovers it adds, then gives ${t.name} ownership of everything\n\n" +
                 "Use the NeoForge version your instance uses. Close ${t.name} first. It downloads a few files and can take " +
@@ -942,7 +972,7 @@ class MainActivity : AppCompatActivity() {
                 listOf("NV", "DP", "DU", "ME", "IJ", "JA").zip(args),
                 OwnerFix.nfReportName(t), timeoutMin = 40,
                 viaSu = { OwnerFix.runRepairWithSu(owner, repair, args) },
-            ) { showLoaderReport() }
+            ) { OwnerFix.cleanupIfDone(this, t); showLoaderReport() }
         }
     }
 
