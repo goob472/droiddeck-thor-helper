@@ -14,6 +14,8 @@ D=/data/media/0/Android/data/$P
 APP=/data/data/com.goob.ddhelper
 OUT=$APP/files/launcherfix
 DL=/data/media/0/Download/ThorFixer
+# ThorFixer's own Android/data folder: its downloads, its root helper's jobs, and a copy of every report.
+X=/data/media/0/Android/data/com.goob.ddhelper/files/root
 NAME=owner_fix_$P.txt
 
 rm -rf $T/tfx
@@ -59,13 +61,15 @@ out=$(fix 2>&1)
 echo "$out"
 
 uid=$ME
+[ -z "$uid" ] && uid=$(stat -c %u /data/media/0/Android/data/com.goob.ddhelper 2>/dev/null)
 [ -z "$uid" ] && uid=$(stat -c %u $APP 2>/dev/null)
 mkdir -p $OUT $DL 2>/dev/null
 [ -n "$uid" ] && chown $uid:$uid $OUT 2>/dev/null
 chmod 755 $OUT 2>/dev/null
-for f in $OUT/$NAME $DL/$NAME; do
+xg=$(stat -c %g $X 2>/dev/null)
+for f in $OUT/$NAME $DL/$NAME $X/$NAME; do
   echo "$out" > $f.tmp 2>/dev/null || continue
   chmod 644 $f.tmp
-  case $f in $OUT/*) [ -n "$uid" ] && chown $uid:$uid $f.tmp ;; esac
+  case $f in $OUT/*) [ -n "$uid" ] && chown $uid:$uid $f.tmp ;; $X/*) [ -n "$uid" ] && chown $uid:${xg:-$uid} $f.tmp ;; esac
   mv -f $f.tmp $f
 done

@@ -192,6 +192,20 @@ Without, the app writes `Download/ThorFixer/tfx_fix_droidbridgelauncher.sh` for 
 Run Script (as Root)**, built the same way as the RAM fix's script. The result (which items it changed) is shown under
 **View result** and saved as `Download/ThorFixer/owner_fix_ca.dnamobile.droidbridgelauncher.txt`.
 
+## Root helper (no Magisk)
+
+Without Magisk, ThorFixer's DroidBridge fixes run through a small root helper,
+[`tfx_agent.sh`](app/src/main/assets/launcherfix/tfx_agent.sh). The first time a fix needs root, ThorFixer writes
+`Download/ThorFixer/tfx_setup_root_helper.sh` and asks you to run it once with **Run Script (as Root)**. Then you come
+back to ThorFixer, and the fix carries on by itself. The setup adds the helper to `/data/boot_start.sh`, so AYN's pservice
+starts it as root after every boot too.
+
+The helper only watches ThorFixer's own `Android/data/com.goob.ddhelper/files/root` folder, which other apps can't write
+to. It looks for `job_<action>.args` files and accepts only the known actions (`owner`, `neoforge`, `ping`). Every value
+must be a plain word, and the package must be DroidBridge's. It runs the scripts ThorFixer keeps in that folder, so
+ThorFixer updates reach it without another setup, and it updates itself from there the same way. ThorFixer waits for
+each job's report and shows it. To remove the helper, run `sh /data/local/tmp/tfx_agent.sh uninstall` as root.
+
 ## Repair NeoForge install (root)
 
 NeoForge's installer has to build some jars on the device: the patched Minecraft client
@@ -199,7 +213,7 @@ NeoForge's installer has to build some jars on the device: the patched Minecraft
 own install or **update loader** fails, those never appear. Every mod then reports `minecraft` and `neoforge` as
 `[MISSING]`, and the launch stops with `NoSuchElementException: No value present` in `DisplayWindow.updateModuleReads`.
 
-**Repair NeoForge** asks for the instance's NeoForge version. ThorFixer then saves two files in `Download/ThorFixer`:
+**Repair NeoForge** asks for the instance's NeoForge version. ThorFixer then saves two files in its own `Android/data/…/files/root` folder:
 the official installer from maven.neoforged.net (checked against the maven's SHA-256), and the Android build of OpenJDK 21
 that DroidBridge also runs, from [AngelAuraMC's release](https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/tag/download_jre21).
 The Java is pinned by SHA-256 and repacked from `.tar.xz` to `.tar.gz`, because Android has no xz. ThorFixer uses its own
@@ -208,7 +222,7 @@ copy because the Thor's Run Script can't see inside DroidBridge's private folder
 and runs the installer in `--install-client` mode straight into DroidBridge's `.minecraft`. If Android won't start that
 Java directly, it retries through `/system/bin/linker64`. It removes the desktop-launcher leftovers the installer adds
 (`launcher_profiles.json`, `versions/neoforge-<v>`) when it created them, then runs the file access fix. The report is saved
-as `Download/ThorFixer/neoforge_repair_<package>.txt`. Without Magisk it goes through **Run Script (as Root)**.
+as `Download/ThorFixer/neoforge_repair_<package>.txt`. Without Magisk it goes through the root helper above.
 
 ## Install and update with Obtainium
 

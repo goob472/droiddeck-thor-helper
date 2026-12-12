@@ -95,6 +95,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshRam()
         refreshOwner()
+        resumePendingRoot()
     }
 
     // ---------- UI construction ----------
@@ -732,29 +733,89 @@ class MainActivity : AppCompatActivity() {
             val script = OwnerFix.script(this)
             val args = OwnerFix.args(this, t)
             log("${t.name} file fix: arguments $args")
-            if (RamFix.suInstalled() && RamFix.hasRoot()) {
-                log("${t.name} file fix: running as root (su)…")
-                val out = OwnerFix.runWithSu(script, args)
-                say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "${t.name}: ${it.removePrefix("RESULT: ")}" }
-                    ?: "${t.name} file fix: su refused or failed.")
-                main.post { refreshOwner(); if (out != null) showOwnerReport() }
-                return@thread
+            val parts = args.split(" ")
+            rootJob(
+                "${t.name} file fix", "owner",
+                listOf("DP" to t.pkg, "DU" to parts.getOrElse(1) { "" }, "ME" to parts.getOrElse(2) { "" }),
+                OwnerFix.reportName(t), timeoutMin = 10,
+                viaSu = { OwnerFix.runWithSu(script, args) },
+            ) { showOwnerReport() }
+        }
+    }
+
+    // ---------- root jobs: Magisk su, or ThorFixer's root helper (set up once with Run Script) ----------
+
+    /** A job waiting for the root helper's one-time setup; it starts when ThorFixer sees the helper running. */
+    @Volatile private var pendingRoot: (() -> Unit)? = null
+    @Volatile private var rootBusy = false
+
+    /**
+     * Runs a root job and shows its report when it's done. Uses su when Magisk is there; otherwise hands it to
+     * the root helper, and if that isn't set up yet, asks for the one-time Run Script setup and continues after it.
+     * Call from a background thread.
+     */
+    private fun rootJob(
+        label: String, action: String, args: List<Pair<String, String>>, report: String, timeoutMin: Int,
+        viaSu: () -> String?, show: () -> Unit,
+    ) {
+        if (RamFix.suInstalled() && RamFix.hasRoot()) {
+            log("$label: running as root (su)…")
+            say("$label is running…")
+            val out = viaSu()
+            say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.let { "$label: ${it.removePrefix("RESULT: ")}" }
+                ?: "$label: su refused or failed.")
+            main.post { refreshOwner(); if (out != null) show() }
+            return
+        }
+        if (!RootAgent.alive(this)) {
+            log("$label: the root helper isn't running; asking for its one-time setup")
+            pendingRoot = { thread { rootJob(label, action, args, report, timeoutMin, viaSu, show) } }
+            val name = runCatching { RamFix.saveToDownloads(this, RootAgent.SETUP_FILE, RootAgent.setupLines(this)) }
+                .getOrElse { say("Couldn't write the setup script to Downloads: ${it.message}"); return }
+            main.post { showRootSetup(name) }
+            return
+        }
+        if (rootBusy) { say("Another root job is still running. Try again when it's done."); return }
+        rootBusy = true
+        try {
+            val since = System.currentTimeMillis()
+            RootAgent.submit(this, action, args)
+            log("$label: handed to the root helper")
+            say("$label is running…")
+            main.post { refreshOwner() }
+            val out = RootAgent.await(this, report, since, timeoutMin) { min -> say("$label is still running ($min min)…") }
+            if (out == null) {
+                say("$label hasn't finished after $timeoutMin minutes. Tap View result later.")
+            } else {
+                say(out.lines().lastOrNull { it.startsWith("RESULT: ") }?.let { "$label: ${it.removePrefix("RESULT: ")}" } ?: "$label finished.")
+                main.post { refreshOwner(); show() }
             }
-            val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.runFile(t), OwnerFix.lines(script, t, args)) }
-                .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
-            log("${t.name} file fix: wrote ${RamFix.DOWNLOAD_DIR}/$name")
-            main.post {
-                MaterialAlertDialogBuilder(this).setTitle("Run it with the Thor's Run Script")
-                    .setMessage(
-                        "No Magisk root here, so use the Thor's own root runner:\n\n" +
-                            "1. Close ${t.name}.\n" +
-                            "2. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
-                            "3. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
-                            "4. Come back here and tap View result. A big folder can take a minute.\n\n" +
-                            "The result is also saved as ${RamFix.DOWNLOAD_DIR}/${OwnerFix.reportName(t)}."
-                    )
-                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                    .setNegativeButton("Later", null).show()
+        } finally { rootBusy = false }
+    }
+
+    private fun showRootSetup(name: String) {
+        MaterialAlertDialogBuilder(this).setTitle("One-time setup")
+            .setMessage(
+                "No Magisk here, so ThorFixer uses a small root helper started by the Thor's own root runner. " +
+                    "Set it up once:\n\n" +
+                    "1. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
+                    "2. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
+                    "3. Come back to ThorFixer. It carries on by itself.\n\n" +
+                    "The helper also starts at every boot, so you won't need Run Script again. It only runs ThorFixer's own " +
+                    "fixes, from ThorFixer's private folder."
+            )
+            .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            .setNegativeButton("Cancel") { _, _ -> pendingRoot = null }.show()
+    }
+
+    /** After the one-time setup: start the waiting job once the helper answers. */
+    private fun resumePendingRoot() {
+        val job = pendingRoot ?: return
+        thread {
+            if (RootAgent.alive(this, waitMs = 8000)) {
+                if (pendingRoot === job) { pendingRoot = null; say("Root helper is running. Continuing…"); job() }
+            } else {
+                say("The root helper isn't running yet. Run ${RamFix.DOWNLOAD_DIR}/${RootAgent.SETUP_FILE} with Run Script.")
             }
         }
     }
@@ -807,7 +868,7 @@ class MainActivity : AppCompatActivity() {
                 "• runs the installer with that Java, straight into ${t.name}'s .minecraft folder, outside the app's restrictions\n" +
                 "• removes the desktop-launcher leftovers it adds, then gives ${t.name} ownership of everything\n\n" +
                 "Use the NeoForge version your instance uses. Close ${t.name} first. It downloads a few files and can take " +
-                "several minutes; tap View result to follow it.",
+                "several minutes; ThorFixer shows the result when it's done.",
         )
     }
 
@@ -833,36 +894,17 @@ class MainActivity : AppCompatActivity() {
         val t = ownerTarget
         thread {
             val files = OwnerFix.prepare(this, v) { say(it) }.getOrElse { say(it.message ?: "Download failed: $it"); return@thread }
-            log("NeoForge repair: ${files.installer} and ${files.jre} are in ${RamFix.DOWNLOAD_DIR}")
+            log("NeoForge repair: ${files.installer} and ${files.jre} are ready")
             val owner = OwnerFix.script(this)
             val repair = OwnerFix.nfScript(this)
             val args = OwnerFix.nfArgs(this, v, t, files)
             log("NeoForge repair: arguments ${args.joinToString(" ")}")
-            if (RamFix.suInstalled() && RamFix.hasRoot()) {
-                say("Running the NeoForge installer as root. This can take several minutes…")
-                val out = OwnerFix.runRepairWithSu(owner, repair, args)
-                say(out?.lines()?.lastOrNull { it.startsWith("RESULT: ") }?.removePrefix("RESULT: ")
-                    ?: "NeoForge repair: su refused or failed.")
-                main.post { refreshOwner(); if (out != null) showLoaderReport() }
-                return@thread
-            }
-            val name = runCatching { RamFix.saveToDownloads(this, OwnerFix.NF_RUN_FILE, OwnerFix.nfLines(owner, repair, args)) }
-                .getOrElse { say("Couldn't write the script to Downloads: ${it.message}"); return@thread }
-            log("NeoForge repair: wrote ${RamFix.DOWNLOAD_DIR}/$name")
-            main.post {
-                MaterialAlertDialogBuilder(this).setTitle("Run it with the Thor's Run Script")
-                    .setMessage(
-                        "No Magisk root here, so use the Thor's own root runner:\n\n" +
-                            "1. Close ${t.name}.\n" +
-                            "2. Open Settings > Handheld Settings (Thor Settings) > Run Script (as Root).\n" +
-                            "3. Pick ${RamFix.DOWNLOAD_DIR}/$name.\n" +
-                            "4. Come back here and tap View result. It says \"still running\" until the installer is done, " +
-                            "which can take several minutes.\n\n" +
-                            "The result is also saved as ${RamFix.DOWNLOAD_DIR}/${OwnerFix.nfReportName(t)}."
-                    )
-                    .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                    .setNegativeButton("Later", null).show()
-            }
+            rootJob(
+                "NeoForge repair", "neoforge",
+                listOf("NV", "DP", "DU", "ME", "IJ", "JA").zip(args),
+                OwnerFix.nfReportName(t), timeoutMin = 40,
+                viaSu = { OwnerFix.runRepairWithSu(owner, repair, args) },
+            ) { showLoaderReport() }
         }
     }
 

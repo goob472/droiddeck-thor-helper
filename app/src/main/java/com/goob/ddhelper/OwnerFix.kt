@@ -147,29 +147,36 @@ object OwnerFix {
         return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null } finally { c.disconnect() }
     }
 
-    /** What the repair downloads, as named in Download/ThorFixer. */
+    /** What the repair downloads, as named in ThorFixer's Android/data/…/files/root folder. */
     data class Files(val installer: String, val jre: String)
 
+    private fun sha256(f: File): String = java.security.MessageDigest.getInstance("SHA-256").let { md ->
+        f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     /**
-     * Puts NeoForge's installer (checked against its maven's SHA-256) and Java (pinned SHA-256) in
-     * Download/ThorFixer, reusing earlier downloads. Returns the file names, or the error message.
+     * Puts NeoForge's installer (checked against its maven's SHA-256) and Java (pinned SHA-256) in this
+     * app's Android/data folder, where root can read them and other apps can't change them. Earlier
+     * downloads are reused. Returns the file names, or the error.
      */
     fun prepare(ctx: Context, v: String, status: (String) -> Unit): Result<Files> = runCatching {
         if (!validVersion(v)) error("\"$v\" isn't a NeoForge version like $NF_DEFAULT.")
+        val dir = RootAgent.dir(ctx)
         val prefs = ctx.getSharedPreferences("thorfixer", Context.MODE_PRIVATE)
         val want = get(installerUrl(v) + ".sha256")?.toString(Charsets.US_ASCII)?.trim()?.take(64)?.lowercase()
             ?: error("NeoForge $v wasn't found on maven.neoforged.net. Check the version number.")
-        var inst = prefs.getString("nf_jar_$want", null)?.takeIf { RamFix.findInDownloads(ctx, it) != null }
-        if (inst == null) {
+        val inst = File(dir, installerName(v))
+        if (!inst.isFile || sha256(inst) != want) {
             status("Downloading the NeoForge $v installer…")
             val bytes = get(installerUrl(v)) ?: error("Couldn't download the NeoForge $v installer.")
             if (ModDownload.sha256(bytes) != want) error("The NeoForge $v installer download didn't match its checksum.")
-            inst = RamFix.writeToDownloads(ctx, installerName(v), "application/java-archive") { it.write(bytes) }
-            prefs.edit().putString("nf_jar_$want", inst).apply()
+            File(dir, inst.name + ".part").apply { writeBytes(bytes); renameTo(inst) }
         }
         val jre = jreFor() ?: error("No Java build for this device's CPU.")
-        var jf = prefs.getString("jre_${jre.sha256}", null)?.takeIf { RamFix.findInDownloads(ctx, it) != null }
-        if (jf == null) {
+        val jf = File(dir, jre.file)
+        // The repacked .tar.gz has no published checksum; remember the one this app wrote.
+        if (!jf.isFile || prefs.getString("jre_gz_${jre.sha256}", null) != sha256(jf)) {
             status("Downloading Java 21 for the installer (about 29 MB)…")
             val tmp = File(ctx.cacheDir, "jre21.tar.xz")
             val c = open(jre.url)
@@ -178,34 +185,23 @@ object OwnerFix {
                 c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 16) } }
             } finally { c.disconnect() }
             try {
-                val sha = java.security.MessageDigest.getInstance("SHA-256").let { md ->
-                    tmp.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }
-                    md.digest().joinToString("") { "%02x".format(it) }
-                }
-                if (sha != jre.sha256) error("The Java download didn't match its checksum.")
+                if (sha256(tmp) != jre.sha256) error("The Java download didn't match its checksum.")
                 status("Unpacking Java…")
-                jf = RamFix.writeToDownloads(ctx, jre.file, "application/gzip") { out ->
-                    org.tukaani.xz.XZInputStream(tmp.inputStream().buffered(1 shl 16)).use { xz ->
-                        java.util.zip.GZIPOutputStream(out, 1 shl 16).use { gz -> xz.copyTo(gz, 1 shl 16) }
-                    }
+                val part = File(dir, jf.name + ".part")
+                org.tukaani.xz.XZInputStream(tmp.inputStream().buffered(1 shl 16)).use { xz ->
+                    java.util.zip.GZIPOutputStream(part.outputStream(), 1 shl 16).use { gz -> xz.copyTo(gz, 1 shl 16) }
                 }
-                prefs.edit().putString("jre_${jre.sha256}", jf).apply()
+                part.renameTo(jf)
+                prefs.edit().putString("jre_gz_${jre.sha256}", sha256(jf)).apply()
             } finally { tmp.delete() }
         }
-        Files(inst, jf!!)
+        Files(inst.name, jf.name)
     }
 
     /** NeoForge version, the launcher's package, its user id and ThorFixer's (when Android knows them), then the files. */
     fun nfArgs(ctx: Context, v: String, t: Target, f: Files): List<String> {
         val uid = runCatching { ctx.packageManager.getApplicationInfo(t.pkg, 0).uid }.getOrNull()
         return listOf(v, t.pkg, uid?.toString() ?: "", uid?.let { ctx.applicationInfo.uid.toString() } ?: "", f.installer, f.jre)
-    }
-
-    /** Run Script lines: both scripts and the arguments as a small file, so every line stays short. */
-    fun nfLines(owner: String, repair: String, args: List<String>): List<String> {
-        val names = listOf("NV", "DP", "DU", "ME", "IJ", "JA")
-        val argFile = args.mapIndexed { i, v -> "${names[i]}=$v" }.joinToString("\n", postfix = "\n")
-        return bundle(listOf(SCRIPT to owner, NF_SCRIPT to repair, NF_ARGS to argFile), "sh $NF_SCRIPT > /dev/null 2>&1 &")
     }
 
     /** Runs the repair through su and returns its report, or null if su is missing or refused. */
@@ -217,7 +213,9 @@ object OwnerFix {
 
     /** A report the root scripts left in this app's folder, or null. */
     fun readReport(ctx: Context, name: String): String? =
-        runCatching { File(File(ctx.filesDir, "launcherfix"), name).readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+        listOf(File(RootAgent.dir(ctx), name), File(File(ctx.filesDir, "launcherfix"), name))
+            .filter { it.isFile }.maxByOrNull { it.lastModified() }
+            ?.let { runCatching { it.readText() }.getOrNull() }?.takeIf { it.isNotBlank() }
 
     /** Runs the fix through su and returns its report, or null if su is missing or refused. */
     fun runWithSu(script: String, args: String): String? {
@@ -226,8 +224,7 @@ object OwnerFix {
     }
 
     /** The last report the root script left in this app's folder, or null if it hasn't run. */
-    fun report(ctx: Context, t: Target): String? =
-        runCatching { File(File(ctx.filesDir, "launcherfix"), reportName(t)).readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+    fun report(ctx: Context, t: Target): String? = readReport(ctx, reportName(t))
 
     /** "RESULT: …" from a report, with its time. */
     fun summary(report: String?): String {

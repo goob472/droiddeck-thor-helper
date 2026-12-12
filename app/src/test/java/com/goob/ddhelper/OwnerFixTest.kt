@@ -43,22 +43,18 @@ class OwnerFixTest {
         assertEquals(null, pick("com.zephyr.droidbridge" to "DroidBridge", "net.kdt.pojavlaunch" to "PojavLauncher"))
     }
 
-    /** The NeoForge repair sends two scripts and an argument file in one Run Script file; each must rebuild exactly. */
-    @Test fun neoForgeRepairLinesRebuildBothScriptsAndArguments() {
-        val repair = File("src/main/assets/launcherfix/tfx_neoforge.sh").readText()
-        val args = listOf("21.1.268", "ca.dnamobile.droidbridgelauncher", "10158", "10234",
-            "neoforge-21.1.268-installer.jar", "tfx_jre21-arm64.tar.gz")
-        val lines = OwnerFix.nfLines(script, repair, args)
+    /** The root helper's setup is one Run Script file that must rebuild the helper exactly. */
+    @Test fun rootHelperSetupLinesRebuildTheHelper() {
+        val agent = File("src/main/assets/launcherfix/tfx_agent.sh").readText()
+        val lines = OwnerFix.bundle(listOf(RootAgent.SCRIPT to agent), "sh ${RootAgent.SCRIPT} install > /dev/null 2>&1 &")
         assertTrue(lines.all { it.length <= 120 && '\n' !in it && '\'' !in it && '"' !in it })
-        assertEquals("sh /data/local/tmp/tfx_neoforge.sh > /dev/null 2>&1 &", lines.last())
-        fun rebuild(prefix: Char) = lines.filter { Regex("/$prefix\\d{3}$").containsMatchIn(it) }
+        assertEquals("sh /data/local/tmp/tfx_agent.sh install > /dev/null 2>&1 &", lines.last())
+        val rebuilt = lines.filter { Regex("/p\\d{3}$").containsMatchIn(it) }
             .joinToString("") { it.removePrefix("echo ").substringBefore(" >") }
             .let { String(Base64.getDecoder().decode(it)) }
-        assertEquals(script, rebuild('p'))
-        assertEquals(repair, rebuild('q'))
-        assertEquals("NV=21.1.268\nDP=ca.dnamobile.droidbridgelauncher\nDU=10158\nME=10234\n" +
-            "IJ=neoforge-21.1.268-installer.jar\nJA=tfx_jre21-arm64.tar.gz\n", rebuild('r'))
-        assertTrue(!repair.contains("\r"))
+        assertEquals(agent, rebuilt)
+        for (f in listOf("tfx_agent.sh", "tfx_owner.sh", "tfx_neoforge.sh"))
+            assertTrue(f, !File("src/main/assets/launcherfix/$f").readText().contains("\r"))
     }
 
     @Test fun neoForgeVersionsAndInstallerUrl() {

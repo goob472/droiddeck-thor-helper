@@ -5,12 +5,12 @@
 # the Java process it starts), those jars never appear, every mod reports minecraft and neoforge as
 # [MISSING], and the game stops at the early loading screen.
 # This runs the official NeoForge installer as root, straight into DroidBridge's .minecraft, with the
-# same Android build of Java 21 DroidBridge uses. ThorFixer downloads both into Download/ThorFixer (the
+# same Android build of Java 21 DroidBridge uses. ThorFixer downloads both into its own Android/data folder (the
 # Thor's Run Script can't see inside other apps' private folders, so DroidBridge's own copy is out of reach)
 # and this unpacks the Java into /data/local/tmp/tfx_jre21. Then it cleans up the extra files
 # the installer leaves for the desktop launcher and runs tfx_owner.sh so DroidBridge owns everything.
 # Usage: sh tfx_neoforge.sh <neoforge version> <droidbridge package> <droidbridge uid|-> <ThorFixer uid|->
-#        <installer file> <java .tar.gz file>   (the files are names in Download/ThorFixer)
+#        <installer file> <java .tar.gz file>   (the files are names in ThorFixer's Android/data/…/files/root)
 # Without arguments it reads them from /data/local/tmp/tfx_nf.args (NV= DP= DU= ME= IJ= JA=).
 T=/data/local/tmp
 if [ $# -eq 0 ] && [ -f $T/tfx_nf.args ]; then . $T/tfx_nf.args; else NV=$1; DP=$2; DU=$3; ME=$4; IJ=$5; JA=$6; fi
@@ -18,9 +18,11 @@ if [ $# -eq 0 ] && [ -f $T/tfx_nf.args ]; then . $T/tfx_nf.args; else NV=$1; DP=
 APP=/data/data/com.goob.ddhelper
 OUT=$APP/files/launcherfix
 DL=/data/media/0/Download/ThorFixer
+# ThorFixer's own Android/data folder: its downloads, its root helper's jobs, and a copy of every report.
+X=/data/media/0/Android/data/com.goob.ddhelper/files/root
 NAME=neoforge_repair_$DP.txt
-JAR=$DL/$IJ
-JZ=$DL/$JA
+JAR=$X/$IJ
+JZ=$X/$JA
 J=$T/tfx_jre21
 MC=/data/media/0/Android/data/$DP/files/.minecraft
 W=$T/tfx_nf
@@ -28,14 +30,16 @@ NFL=$MC/libraries/net/neoforged/neoforge/$NV
 
 save() {
   uid=$ME
+  [ -z "$uid" ] && uid=$(stat -c %u /data/media/0/Android/data/com.goob.ddhelper 2>/dev/null)
   [ -z "$uid" ] && uid=$(stat -c %u $APP 2>/dev/null)
   mkdir -p $OUT $DL 2>/dev/null
   [ -n "$uid" ] && chown $uid:$uid $OUT 2>/dev/null
   chmod 755 $OUT 2>/dev/null
-  for f in $OUT/$NAME $DL/$NAME; do
+  xg=$(stat -c %g $X 2>/dev/null)
+  for f in $OUT/$NAME $DL/$NAME $X/$NAME; do
     echo "$1" > $f.tmp 2>/dev/null || continue
     chmod 644 $f.tmp
-    case $f in $OUT/*) [ -n "$uid" ] && chown $uid:$uid $f.tmp ;; esac
+    case $f in $OUT/*) [ -n "$uid" ] && chown $uid:$uid $f.tmp ;; $X/*) [ -n "$uid" ] && chown $uid:${xg:-$uid} $f.tmp ;; esac
     mv -f $f.tmp $f
   done
 }
@@ -56,11 +60,11 @@ repair() {
     return
   fi
   if [ -z "$IJ" ] || [ ! -s "$JAR" ]; then
-    echo "RESULT: the NeoForge installer isn't in Download/ThorFixer ($IJ). Tap Repair NeoForge in ThorFixer again."
+    echo "RESULT: the NeoForge installer isn't in ThorFixer's folder ($IJ). Tap Repair NeoForge in ThorFixer again."
     return
   fi
   if [ -z "$JA" ] || [ ! -s "$JZ" ]; then
-    echo "RESULT: Java isn't in Download/ThorFixer ($JA). Tap Repair NeoForge in ThorFixer again."
+    echo "RESULT: Java isn't in ThorFixer's folder ($JA). Tap Repair NeoForge in ThorFixer again."
     return
   fi
   echo "generated jars before:"; generated
@@ -70,7 +74,7 @@ repair() {
     echo "unpacking Java from $JA…"
     rm -rf $J; mkdir -p $J
     if ! tar xzf "$JZ" -C $J; then
-      echo "RESULT: couldn't unpack $JA. Delete it from Download/ThorFixer and tap Repair NeoForge again."
+      echo "RESULT: couldn't unpack $JA. Tap Repair NeoForge again to download it fresh."
       return
     fi
     chmod -R 755 $J/bin $J/lib/jspawnhelper $J/lib/jexec 2>/dev/null

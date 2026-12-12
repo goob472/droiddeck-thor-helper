@@ -122,29 +122,6 @@ object RamFix {
         } ?: name
     }
 
-    /** A file of ours in Download/ThorFixer, by name, or null. */
-    fun findInDownloads(ctx: Context, name: String): android.net.Uri? {
-        val coll = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        val sel = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?"
-        return ctx.contentResolver.query(coll, arrayOf(MediaStore.MediaColumns._ID), sel, arrayOf(name, "$DOWNLOAD_DIR/"), null)?.use { c ->
-            if (c.moveToFirst()) android.content.ContentUris.withAppendedId(coll, c.getLong(0)) else null
-        }
-    }
-
-    /** Writes a binary file to Download/ThorFixer (replacing ours of that name); returns the name it got. */
-    fun writeToDownloads(ctx: Context, name: String, mime: String, write: (java.io.OutputStream) -> Unit): String {
-        val cr = ctx.contentResolver
-        val uri = findInDownloads(ctx, name) ?: cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, DOWNLOAD_DIR)
-        }) ?: error("could not create $name in Downloads")
-        cr.openOutputStream(uri, "wt")!!.use(write)
-        return cr.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        } ?: name
-    }
-
     // ---------- status and log ----------
 
     /** [boot]: whether /data/boot_start.sh starts the fix, as the root script last saw it (null = unknown). */
