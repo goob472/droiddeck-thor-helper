@@ -43,6 +43,25 @@ class OwnerFixTest {
         assertEquals(null, pick("com.zephyr.droidbridge" to "DroidBridge", "net.kdt.pojavlaunch" to "PojavLauncher"))
     }
 
+    /** The loader copy sends two scripts and an argument file in one Run Script file; each must rebuild exactly. */
+    @Test fun loaderCopyLinesRebuildBothScriptsAndArguments() {
+        val copy = File("src/main/assets/launcherfix/tfx_copyloader.sh").readText()
+        val args = listOf("com.movtery.zalithlauncher.v2", "ca.dnamobile.droidbridgelauncher", "10158", "10234")
+        val lines = OwnerFix.copyLines(script, copy, args)
+        assertTrue(lines.all { it.length <= 120 && '\n' !in it && '\'' !in it && '"' !in it })
+        assertEquals("sh /data/local/tmp/tfx_copyloader.sh > /dev/null 2>&1 &", lines.last())
+        fun rebuild(prefix: Char) = lines.filter { Regex("/$prefix\\d{3}$").containsMatchIn(it) }
+            .joinToString("") { it.removePrefix("echo ").substringBefore(" >") }
+            .let { String(Base64.getDecoder().decode(it)) }
+        assertEquals(script, rebuild('p'))
+        assertEquals(copy, rebuild('q'))
+        assertEquals("ZP=com.movtery.zalithlauncher.v2\nDP=ca.dnamobile.droidbridgelauncher\nDU=10158\nME=10234\n", rebuild('r'))
+        val dir = lines.first().removePrefix("mkdir -p ")
+        assertTrue(lines.contains("cat $dir/q* | base64 -d > /data/local/tmp/tfx_copyloader.sh"))
+        assertTrue(lines.contains("cat $dir/r* | base64 -d > /data/local/tmp/tfx_cl.args"))
+        assertTrue(!copy.contains("\r"))
+    }
+
     @Test fun summaryShowsTheResultLine() {
         val r = "12-11 10:00:01 file access fix for x (uid=0)\napp owner: 10158:1078\nRESULT: done. 12 item(s) given back to the app; everything in the folder is now its own.\n"
         assertEquals("Last run 12-11 10:00:01: done. 12 item(s) given back to the app; everything in the folder is now its own.", OwnerFix.summary(r))

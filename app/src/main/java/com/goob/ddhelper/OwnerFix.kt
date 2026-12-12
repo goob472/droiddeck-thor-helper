@@ -19,6 +19,7 @@ object OwnerFix {
     data class Target(val pkg: String, val name: String, val family: String = pkg, val label: String = "")
 
     val DROIDBRIDGE = Target("ca.dnamobile.droidbridgelauncher", "DroidBridge Launcher", "ca.dnamobile.droidbridge", "DroidBridge Launcher")
+    val ZALITH = Target("com.movtery.zalithlauncher.v2", "Zalith Launcher", "com.movtery.zalithlauncher", "Zalith")
 
     /**
      * The installed copy of [base], or null. Besides the store package name this accepts the developer's other
@@ -75,17 +76,61 @@ object OwnerFix {
     }
 
     /** Lines for AYN's Run Script: rebuild the script in /data/local/tmp from base64 pieces, then run it. */
-    fun lines(script: String, t: Target, args: String = t.pkg): List<String> {
-        val h = MessageDigest.getInstance("SHA-256").digest(script.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
+    fun lines(script: String, t: Target, args: String = t.pkg): List<String> =
+        bundle(listOf(SCRIPT to script), "sh $SCRIPT $args > /dev/null 2>&1 &")
+
+    /**
+     * Run Script lines that write each of [files] (path to content) from base64 pieces, one short
+     * command per line, then run [command]. Pieces of the first file are p000…, the second q000…, and so on.
+     */
+    fun bundle(files: List<Pair<String, String>>, command: String): List<String> {
+        val h = MessageDigest.getInstance("SHA-256").digest(files.joinToString("\u0000") { it.second }.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(8)
         val dir = "${RamFix.TMP}/tfx/$h"
         val out = arrayListOf("mkdir -p $dir")
-        Base64.getEncoder().encodeToString(script.toByteArray()).chunked(PIECE).forEachIndexed { i, p ->
-            out += "echo $p > $dir/p%03d".format(i)
+        files.forEachIndexed { f, (_, text) ->
+            val prefix = 'p' + f
+            Base64.getEncoder().encodeToString(text.toByteArray()).chunked(PIECE).forEachIndexed { i, p ->
+                out += "echo $p > $dir/$prefix%03d".format(i)
+            }
         }
-        out += "cat $dir/p* | base64 -d > $SCRIPT"
-        out += "sh $SCRIPT $args > /dev/null 2>&1 &"
+        files.forEachIndexed { f, (path, _) -> out += "cat $dir/${'p' + f}* | base64 -d > $path" }
+        out += command
         return out
     }
+
+    // ---------- NeoForge loader copy (Zalith to DroidBridge) ----------
+
+    const val COPY_SCRIPT = "${RamFix.TMP}/tfx_copyloader.sh"
+    const val COPY_ARGS = "${RamFix.TMP}/tfx_cl.args"
+    const val COPY_RUN_FILE = "tfx_copy_neoforge.sh"
+
+    fun copyScript(ctx: Context) = ctx.assets.open("launcherfix/tfx_copyloader.sh").bufferedReader().readText()
+    fun copyReportName(dst: Target) = "loader_copy_${dst.pkg}.txt"
+
+    /** Zalith's package, DroidBridge's, then DroidBridge's user id and ThorFixer's when Android knows them. */
+    fun copyArgs(ctx: Context, from: Target, to: Target): List<String> {
+        val uid = runCatching { ctx.packageManager.getApplicationInfo(to.pkg, 0).uid }.getOrNull()
+        return listOfNotNull(from.pkg, to.pkg, uid?.toString(), uid?.let { ctx.applicationInfo.uid.toString() })
+    }
+
+    /** Run Script lines: both scripts and the arguments as a small file, so every line stays short. */
+    fun copyLines(owner: String, copy: String, args: List<String>): List<String> {
+        val names = listOf("ZP", "DP", "DU", "ME")
+        val argFile = args.mapIndexed { i, v -> "${names[i]}=$v" }.joinToString("\n", postfix = "\n")
+        return bundle(listOf(SCRIPT to owner, COPY_SCRIPT to copy, COPY_ARGS to argFile), "sh $COPY_SCRIPT > /dev/null 2>&1 &")
+    }
+
+    /** Runs the copy through su and returns its report, or null if su is missing or refused. */
+    fun runCopyWithSu(owner: String, copy: String, args: List<String>): String? {
+        RamFix.su("cat > $SCRIPT", owner) ?: return null
+        RamFix.su("cat > $COPY_SCRIPT", copy) ?: return null
+        return RamFix.su("sh $COPY_SCRIPT ${args.joinToString(" ")}", timeoutS = 600)
+    }
+
+    /** A report the root scripts left in this app's folder, or null. */
+    fun readReport(ctx: Context, name: String): String? =
+        runCatching { File(File(ctx.filesDir, "launcherfix"), name).readText() }.getOrNull()?.takeIf { it.isNotBlank() }
 
     /** Runs the fix through su and returns its report, or null if su is missing or refused. */
     fun runWithSu(script: String, args: String): String? {

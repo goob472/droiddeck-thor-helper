@@ -192,6 +192,20 @@ Without, the app writes `Download/ThorFixer/tfx_fix_droidbridgelauncher.sh` for 
 Run Script (as Root)**, built the same way as the RAM fix's script. The result (which items it changed) is shown under
 **View result** and saved as `Download/ThorFixer/owner_fix_ca.dnamobile.droidbridgelauncher.txt`.
 
+## NeoForge loader from Zalith (root)
+
+If DroidBridge's NeoForge install never generates its jars, every mod reports `minecraft` and `neoforge` as
+`[MISSING]` and the launch stops at the early loading screen with `NoSuchElementException: No value present` in
+`DisplayWindow.updateModuleReads`. Pressing **update loader** in DroidBridge fails the same way.
+
+**Copy loader files** runs [`tfx_copyloader.sh`](app/src/main/assets/launcherfix/tfx_copyloader.sh) as root. It copies
+`libraries/net/minecraft/client/*` and `libraries/net/neoforged/neoforge/*` from Zalith Launcher's working install
+(`com.movtery.zalithlauncher.v2`) into DroidBridge's `.minecraft`. Only files DroidBridge is missing, or has as empty
+files, are copied, and nothing is overwritten. Then it runs the file access fix, so DroidBridge owns what it got. Install and
+launch the same NeoForge version in Zalith first, and don't press **update loader** in DroidBridge afterwards.
+Without Magisk it goes through **Run Script (as Root)** like the other fixes. That one file carries both scripts and
+an argument file, and the result is saved as `Download/ThorFixer/loader_copy_<package>.txt`.
+
 ## Install and update with Obtainium
 
 In Obtainium, tap **Add app** and enter:
