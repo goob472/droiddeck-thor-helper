@@ -53,6 +53,16 @@ object Seed {
         manifest(2325290, "Sky Children of the Light")
         put("steamapps/common/Sky Children of the Light/Sky.exe", "MZ fake")
 
+        // Disgaea 5: started by two players, so there are two settings files. Disgaea 4: never started.
+        manifest(803600, "Disgaea 5 Complete")
+        put("steamapps/common/Disgaea 5 Complete/disgaea5.exe", "MZ fake")
+        for (id in listOf("1111", "2222")) put(
+            "steamapps/compatdata/803600/pfx/drive_c/users/steamuser/AppData/Roaming/Nippon Ichi Software, Inc/Disgaea 5 Complete/$id/config.ini",
+            "MovieType=0\r\nSkipMovie=0\r\nPlayer=$id\r\n",
+        )
+        manifest(1233880, "Disgaea 4 Complete+")
+        put("steamapps/common/Disgaea 4 Complete+/Disgaea4pc.exe", "MZ fake")
+
         // de Blob 2: with logo movies and the two sound index files the audio fix edits.
         manifest(563190, "de Blob 2")
         put("steamapps/common/de Blob 2/deBlob2.exe", "MZ fake")

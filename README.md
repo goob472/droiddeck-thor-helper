@@ -66,6 +66,7 @@ Its details have one button per pack. The button's color, icon and words show it
   6-inch screen. It is applied and reverted separately from the settings.
 * **Controller fix** (Dead Rising games): installs a community fix mod
   from its author's official GitHub release, after checking its SHA-256.
+* **Loading fix** (Disgaea 4 and 5) and **Flicker fix** (Disgaea 5): only for games that show the problem.
 * **Audio fix** (de Blob 2): stops a sound that loops forever.
 
 The details also list every change, the notes, the install check and what DroidDeck currently has for the game.
@@ -148,6 +149,18 @@ Forge engine, 32-bit Direct3D 9 through DXVK.
 * Screen fill is set in the game: Settings > PC Settings > Screen Size > Fullscreen A.
 * Resets `game.cfg` in the game folder once, in case it holds a wrong button map (revert restores it). Saves are
   not touched. The details show the current `game.cfg` and the layout Steam has selected.
+
+### Disgaea 4 Complete+ (1233880) and Disgaea 5 Complete (803600)
+
+64-bit Direct3D 11, both capped at about 60 fps by the game. Settings are based on player reports
+([Disgaea 4](https://www.protondb.com/app/1233880), [Disgaea 5](https://www.protondb.com/app/803600)), not measured on a Thor.
+
+* FEX: Performance + TSO.
+* Disgaea 4: vsync off (`DXVK_CONFIG=dxgi.syncInterval = 0`), because of stutter and a shaking picture with it on.
+* Disgaea 5: `SkipMovie=1` in the game's `config.ini`, because the opening movie causes crashes and stutter.
+* **Loading fix**, only for an endless loading screen: `PROTON_NO_ESYNC=1 PROTON_NO_FSYNC=1`
+  ([Proton issue 5164](https://github.com/ValveSoftware/Proton/issues/5164)).
+* **Flicker fix** (Disgaea 5), only for flickering maps: `WINE_CPU_TOPOLOGY=4:4,5,6,7`.
 
 ### Sky: Children of the Light (2325290)
 

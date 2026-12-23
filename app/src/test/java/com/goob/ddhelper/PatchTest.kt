@@ -23,6 +23,17 @@ class PatchTest {
         assertTrue(Patch.find(byteArrayOf(1), find).isEmpty())
     }
 
+    @Test fun disgaeaEntries() {
+        val four = games.getValue("disgaea4"); val five = games.getValue("disgaea5")
+        assertEquals(1233880L, four.steamAppId); assertEquals(803600L, five.steamAppId)
+        assertEquals(listOf("loading"), four.extras.map { it.kind })
+        assertEquals(listOf("loading", "cores"), five.extras.map { it.kind })
+        val t = five.tweaks.single().json
+        val ini = "[Movie]\r\nMovieType=0\r\nSkipMovie=0\r\n"
+        assertEquals("0", Ini.getAnywhere(ini, t.getString("key")))
+        assertEquals(ini.replace("SkipMovie=0", "SkipMovie=1"), Ini.setAnywhere(ini, t.getString("key"), t.getString("value")))
+    }
+
     @Test fun deBlobEntries() {
         assertEquals(532320L, games.getValue("deblob").steamAppId)
         val two = games.getValue("deblob2")

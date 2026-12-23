@@ -448,6 +448,123 @@
       }
     },
     {
+      "id": "disgaea4",
+      "name": "Disgaea 4 Complete+",
+      "steamAppId": 1233880,
+      "installDir": "Disgaea 4 Complete+",
+      "detectFiles": [
+        "Disgaea4pc.exe"
+      ],
+      "summary": "64-bit Direct3D 11, capped at about 60 fps by the game. Known for hanging on its first loading screen under Proton.",
+      "notes": [
+        "Stuck on Now Loading: use Loading fix. Many Steam Deck and Linux players needed it to reach the menu. Proton 9.0-4 and later often start without it, so try the game first: the fix can cost some speed.",
+        "Vsync: players saw stutter, a shaking picture or 30 fps with it on. The best settings turn it off outside the game; turn it off in the game's own settings too.",
+        "Crashes in battle: one Steam Deck player fixed them with vsync off, the Borderless display mode and a newer Proton (GE-Proton10-25). Save before the Item World.",
+        "Confirm and cancel may be swapped (Nintendo style), as one player with a PlayStation pad reported.",
+        "The settings are based on reports from PCs and the Steam Deck. They haven't been measured on a Thor."
+      ],
+      "env": {
+        "DXVK_CONFIG": "dxgi.syncInterval = 0"
+      },
+      "profile": {
+        "name": "Best compatibility + performance",
+        "description": "FEX Performance + TSO, and vsync off, which players name as the cause of stutter and a shaking picture.",
+        "fex": {
+          "FEX_TSOENABLED": "1",
+          "FEX_VECTORTSOENABLED": "0",
+          "FEX_MEMCPYSETTSOENABLED": "0",
+          "FEX_HALFBARRIERTSOENABLED": "0",
+          "FEX_X87REDUCEDPRECISION": "1",
+          "FEX_MULTIBLOCK": "1"
+        }
+      },
+      "tweaks": [],
+      "ui": {
+        "name": "UI scale (not available)",
+        "description": "No UI scale setting found.",
+        "manual": "No UI or text scale setting was found for Disgaea 4 Complete+. Valve's Steam Deck test lists its interface text as legible."
+      },
+      "extras": [
+        {
+          "kind": "loading",
+          "short": "loading fix",
+          "name": "Endless loading fix",
+          "env": {
+            "PROTON_NO_ESYNC": "1",
+            "PROTON_NO_FSYNC": "1"
+          },
+          "description": "Only if the game hangs on Now Loading. Turns off Proton's esync and fsync for this game, which let players with this hang reach the menu. It can cost some speed."
+        }
+      ]
+    },
+    {
+      "id": "disgaea5",
+      "name": "Disgaea 5 Complete",
+      "steamAppId": 803600,
+      "installDir": "Disgaea 5 Complete",
+      "detectFiles": [
+        "disgaea5.exe"
+      ],
+      "summary": "64-bit Direct3D 11, capped at 60 fps by the game. Its opening movie causes crashes and stutter for some players under Proton.",
+      "notes": [
+        "Start the game once and quit before applying: the opening movie setting is in a file the game makes on its first start. If it was never started, the button says partly applied.",
+        "Display mode: pick one and leave it. Switching between windowed and fullscreen can freeze the game or make the picture jump. Borderless worked well on the Steam Deck.",
+        "Stuck on the first loading screen: use Loading fix. Several players needed it on older Proton versions.",
+        "Flickering or broken 3D maps: use Flicker fix. One player traced this to the game using too many CPU cores.",
+        "Keep Steam Input on: DroidDeck's default pad needs it. One Legion Go player had to turn it off, so try that only if the controller isn't detected.",
+        "The settings are based on reports from PCs and the Steam Deck. They haven't been measured on a Thor."
+      ],
+      "env": {},
+      "profile": {
+        "name": "Best compatibility + performance",
+        "description": "FEX Performance + TSO, and no opening movie. Players report crashes, a black screen and stutter from it.",
+        "fex": {
+          "FEX_TSOENABLED": "1",
+          "FEX_VECTORTSOENABLED": "0",
+          "FEX_MEMCPYSETTSOENABLED": "0",
+          "FEX_HALFBARRIERTSOENABLED": "0",
+          "FEX_X87REDUCEDPRECISION": "1",
+          "FEX_MULTIBLOCK": "1"
+        }
+      },
+      "tweaks": [
+        {
+          "id": "skip_movie",
+          "name": "Skip the opening movie (config.ini SkipMovie = 1)",
+          "type": "iniKey",
+          "path": "pfx:drive_c/users/steamuser/AppData/Roaming/Nippon Ichi Software, Inc/Disgaea 5 Complete/*/config.ini",
+          "key": "SkipMovie",
+          "value": "1"
+        }
+      ],
+      "ui": {
+        "name": "UI scale (not available)",
+        "description": "No UI scale setting found.",
+        "manual": "No UI or text scale setting was found for Disgaea 5 Complete. Valve's Steam Deck test lists its interface text as legible."
+      },
+      "extras": [
+        {
+          "kind": "loading",
+          "short": "loading fix",
+          "name": "Endless loading fix",
+          "env": {
+            "PROTON_NO_ESYNC": "1",
+            "PROTON_NO_FSYNC": "1"
+          },
+          "description": "Only if the game hangs on its first loading screen. Turns off Proton's esync and fsync for this game. It can cost some speed."
+        },
+        {
+          "kind": "cores",
+          "short": "flicker fix",
+          "name": "Flickering maps fix",
+          "env": {
+            "WINE_CPU_TOPOLOGY": "4:4,5,6,7"
+          },
+          "description": "Only if maps or 3D models flicker or look broken. Lets the game use four of the Thor's faster CPU cores instead of all eight; one player needed a limit of 2 to 4 cores for this."
+        }
+      ]
+    },
+    {
       "id": "sky",
       "name": "Sky: Children of the Light",
       "steamAppId": 2325290,

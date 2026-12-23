@@ -110,6 +110,16 @@ class DroidDeck(val pkg: String, val versionName: String?, val data: String = "/
         return null
     }
 
+    /** Every file [rel] names below [dir], ignoring case. One folder in it may be `*`, for a player's own id. */
+    fun resolveAll(dir: String, rel: String): List<String> {
+        val parts = rel.split('/')
+        val star = parts.indexOf("*")
+        if (star < 0) return listOfNotNull(resolveIgnoringCase(dir, rel))
+        var base = dir
+        for (part in parts.take(star)) base += "/" + (Storage.list(base).firstOrNull { it.equals(part, ignoreCase = true) } ?: return emptyList())
+        return Storage.list(base).sorted().mapNotNull { resolveIgnoringCase("$base/$it", parts.drop(star + 1).joinToString("/")) }
+    }
+
     /**
      * Finds [rel] under [dir] ignoring letter case, the way Windows (and so the game) sees its own
      * files on DroidDeck's case-sensitive Linux file system. Returns the real path of an existing file.

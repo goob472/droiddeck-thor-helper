@@ -1301,6 +1301,8 @@ class MainActivity : AppCompatActivity() {
         Pack.UI -> Glyph.TEXT_SIZE
         "controller" -> Glyph.GAMEPAD
         "audio" -> Glyph.AUDIO
+        "loading" -> Glyph.WAIT
+        "cores" -> Glyph.LIGHTNING
         else -> Glyph.TUNE
     }
 

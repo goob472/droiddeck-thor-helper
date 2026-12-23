@@ -41,7 +41,7 @@ class WineRegTest {
 
     @Test fun allGamesParse() {
         val games = GameDb.parse(File("src/main/assets/games.json").readText())
-        assertEquals(listOf("maneater", "mhw", "hitman_woa", "dr2", "dr2otr", "disgaea2", "sky", "deblob", "deblob2"), games.map { it.id })
+        assertEquals(listOf("maneater", "mhw", "hitman_woa", "dr2", "dr2otr", "disgaea2", "disgaea4", "disgaea5", "sky", "deblob", "deblob2"), games.map { it.id })
         val mhw = games.first { it.id == "mhw" }
         assertEquals(582010L, mhw.steamAppId)
         assertNull(mhw.launchOptions)

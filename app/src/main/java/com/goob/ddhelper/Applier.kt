@@ -313,26 +313,32 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
      */
     private fun iniKey(install: DroidDeck.Install, t: Tweak): JSONObject? {
         val raw = t.json.getString("path")
-        val path = when {
-            raw.startsWith("pfx:") -> install.prefix?.let { dd.resolveIgnoringCase(it, raw.removePrefix("pfx:")) }
-            raw.startsWith("game:") -> dd.resolveIgnoringCase(install.gameDir, raw.removePrefix("game:"))
+        val paths = when {
+            raw.startsWith("pfx:") -> install.prefix?.let { dd.resolveAll(it, raw.removePrefix("pfx:")) }
+            raw.startsWith("game:") -> dd.resolveAll(install.gameDir, raw.removePrefix("game:"))
             else -> null
-        }
-        val text = path?.let { Storage.readText(it) }
-        if (path == null || text == null) {
-            log("  ${t.name}: the game hasn't created its settings file yet. Launch it once, quit, then apply again.")
-            return null
-        }
+        }.orEmpty()
         val key = t.json.getString("key")
         val value = t.json.getString("value")
-        val old = Ini.getAnywhere(text, key)
-        val updated = Ini.setAnywhere(text, key, value)
-        if (old == null || updated == null) {
-            log("  ${t.name}: $key isn't in ${path.substringAfterLast('/')}, left alone."); return null
+        val edits = JSONArray()
+        val writes = ArrayList<Pair<String, String>>()
+        for (path in paths) {
+            val text = Storage.readText(path) ?: continue
+            val old = Ini.getAnywhere(text, key)
+            val updated = Ini.setAnywhere(text, key, value)
+            if (old == null || updated == null) {
+                log("  ${t.name}: $key isn't in ${path.substringAfterLast('/')}, left alone."); continue
+            }
+            edits.put(JSONObject().put("iniKeyPath", path).put("key", key).put("old", old))
+            writes += path to updated
+            log("  $key: $old -> $value")
         }
-        write(path, updated)
-        log("  $key: $old -> $value")
-        return JSONObject().put("iniKeyPath", path).put("key", key).put("old", old)
+        if (writes.isEmpty()) {
+            if (paths.isEmpty()) log("  ${t.name}: the game hasn't created its settings file yet. Launch it once, quit, then apply again.")
+            return null
+        }
+        writes.forEach { (path, text) -> write(path, text) }
+        return JSONObject().put("iniKeys", edits)
     }
 
     /**
@@ -496,11 +502,16 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
                     val dirs = t.getJSONArray("dirs")
                     for (i in dirs.length() - 1 downTo 0) Storage.removeEmptyDir("$dir/${dirs.getString(i)}")
                     backupDir.deleteRecursively()
-                } else if (t.has("iniKeyPath")) {
-                    val path = t.getString("iniKeyPath")
-                    val text = Storage.readText(path) ?: continue
-                    Ini.setAnywhere(text, t.getString("key"), t.getString("old"))?.let { write(path, it) }
-                    log("  restored ${t.getString("key")}")
+                } else if (t.has("iniKeys") || t.has("iniKeyPath")) {
+                    // Records from before v1.0.39 hold one file directly.
+                    val edits = t.optJSONArray("iniKeys") ?: JSONArray().put(t)
+                    for (i in 0 until edits.length()) {
+                        val k = edits.getJSONObject(i)
+                        val path = k.getString("iniKeyPath")
+                        val text = Storage.readText(path) ?: continue
+                        Ini.setAnywhere(text, k.getString("key"), k.getString("old"))?.let { write(path, it) }
+                        log("  restored ${k.getString("key")}")
+                    }
                 } else if (t.has("regPath")) {
                     val path = t.getString("regPath")
                     var text = Storage.readText(path) ?: continue
