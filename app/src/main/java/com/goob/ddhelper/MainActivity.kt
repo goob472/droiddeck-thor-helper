@@ -168,6 +168,7 @@ class MainActivity : AppCompatActivity() {
         }
         background = rounded(col(bg), 8); setTextColor(col(fg))
         setPadding(px(10), px(3), px(10), px(3))
+        lead(when (tone) { Tone.GOOD -> Glyph.CHECK; Tone.INFO -> Glyph.INFO; Tone.NEUTRAL -> Glyph.INFO }, 16, 6)
     }
 
     private fun wrapLp(top: Int = 0) = LinearLayout.LayoutParams(wrap, wrap).apply { topMargin = px(top) }
@@ -188,13 +189,13 @@ class MainActivity : AppCompatActivity() {
         return RippleDrawable(ColorStateList.valueOf(ripple), states, rounded(Color.WHITE, 12))
     }
 
-    private fun leadIcon(res: Int) = ImageView(this).apply {
-        setImageResource(res); imageTintList = ColorStateList.valueOf(col(MR.attr.colorPrimary))
-        layoutParams = LinearLayout.LayoutParams(px(24), px(24))
+    private fun leadIcon(g: Glyph) = ImageView(this).apply {
+        setImageDrawable(g.drawable(this@MainActivity, px(24))); imageTintList = ColorStateList.valueOf(col(MR.attr.colorPrimary))
+        layoutParams = LinearLayout.LayoutParams(px(ICON), px(ICON))
     }
 
     private fun chevron() = ImageView(this).apply {
-        setImageResource(R.drawable.ic_chevron_right)
+        setImageDrawable(Glyph.CHEVRON.drawable(this@MainActivity, px(20)))
         imageTintList = ColorStateList.valueOf(col(MR.attr.colorOnSurfaceVariant))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
@@ -210,7 +211,7 @@ class MainActivity : AppCompatActivity() {
             isFocusable = true; isClickable = true
             setOnClickListener { onClick() }
             val texts = vertical(text(title, MR.style.TextAppearance_Material3_TitleMedium), status)
-            addView(lead, (lead.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(wrap, wrap)).apply { marginEnd = px(16) })
+            addView(lead, (lead.layoutParams as? LinearLayout.LayoutParams ?: LinearLayout.LayoutParams(wrap, wrap)).apply { marginEnd = px(ICON_GAP) })
             addView(texts, LinearLayout.LayoutParams(0, wrap, 1f))
             trail?.let { addView(it, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = px(12) }) }
             if (key != null) listRows[key] = this
@@ -224,25 +225,61 @@ class MainActivity : AppCompatActivity() {
         rowViews.forEach { addView(it, LinearLayout.LayoutParams(match, wrap)) }
     }
 
-    private fun section(t: String) = text(t, MR.style.TextAppearance_Material3_TitleSmall, MR.attr.colorPrimary).apply {
-        setPadding(px(16), px(20), 0, px(8))
+    private fun section(t: String, g: Glyph) = text(t, MR.style.TextAppearance_Material3_TitleSmall, MR.attr.colorPrimary).apply {
+        setPadding(px(18), px(20), 0, px(8))   // the same column as the rows below
+        lead(g)
     }
 
-    private fun iconBtn(res: Int, desc: String, onClick: () -> Unit) =
+    private fun iconBtn(g: Glyph, desc: String, onClick: () -> Unit) =
         MaterialButton(this, null, MR.attr.materialIconButtonStyle).apply {
-            setIconResource(res); iconSize = px(24)
+            icon = g.drawable(this@MainActivity, px(24)); iconSize = px(24)
             iconTint = ColorStateList.valueOf(col(MR.attr.colorOnSurfaceVariant))
             contentDescription = desc; tooltipText = desc
             setOnClickListener { onClick() }
         }
 
-    private fun filled(label: String, icon: Int, tag: String, onClick: () -> Unit) =
+    private fun filled(label: String, icon: Glyph, tag: String, onClick: () -> Unit) =
         MaterialButton(this).apply { text = label; withIcon(icon); this.tag = tag; setOnClickListener { onClick() } }
 
-    private fun outlined(label: String, icon: Int, tag: String, onClick: () -> Unit) =
+    private fun outlined(label: String, icon: Glyph, tag: String, onClick: () -> Unit) =
         MaterialButton(this, null, MR.attr.materialButtonOutlinedStyle).apply {
             text = label; withIcon(icon); this.tag = tag; setOnClickListener { onClick() }
         }
+
+    /** Whether something is in place. Shown by a button's colour, and always in its words and icon too. */
+    private enum class Mark(val color: Int, val glyph: Glyph) {
+        ON(0xFF2E7D32.toInt(), Glyph.CHECK),
+        OFF(0xFFC62828.toInt(), Glyph.CROSS),
+        /** Applied but not complete or current, or still changing. */
+        PARTLY(0xFF8A5A00.toInt(), Glyph.WARN),
+        UNKNOWN(0xFF4A524C.toInt(), Glyph.HELP),
+    }
+
+    /** A button that shows a state: green when in place, red when not. [hint] says what a tap does. */
+    private fun stateButton(mark: Mark, label: String, hint: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) =
+        MaterialButton(this).apply {
+            text = "$label\n$hint"
+            backgroundTintList = ColorStateList.valueOf(mark.color)
+            setTextColor(Color.WHITE)
+            withIcon(mark.glyph)
+            // A clear outline when the D-pad is on it.
+            strokeColor = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(Color.WHITE, Color.TRANSPARENT))
+            strokeWidth = px(3)
+            this.tag = tag; isEnabled = enabled
+            alpha = if (enabled) 1f else 0.6f   // still shows its state
+            setOnClickListener { onClick() }
+        }
+
+    /** A dialog with an icon beside its title. */
+    private fun dialog(g: Glyph, title: String) = MaterialAlertDialogBuilder(this).setTitle(title)
+        .setIcon(g.drawable(this, px(24)).apply { setTint(col(MR.attr.colorPrimary)) })
+
+    /** Puts a small icon in front of a heading or label, in the text's own colour. */
+    private fun TextView.lead(g: Glyph, sizeDp: Int = ICON, gapDp: Int = ICON_GAP) = apply {
+        setCompoundDrawablesRelative(g.drawable(this@MainActivity, px(sizeDp)).apply { setBounds(0, 0, px(sizeDp), px(sizeDp)); setTint(currentTextColor) }, null, null, null)
+        compoundDrawablePadding = px(gapDp)
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+    }
 
     private fun buildUi(): View {
         accessText = text("Checking access…", MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply {
@@ -253,9 +290,9 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(20), px(8), px(8), px(4))
             addView(vertical(text(getString(R.string.app_name), MR.style.TextAppearance_Material3_TitleLarge), accessText), LinearLayout.LayoutParams(0, wrap, 1f))
-            addView(iconBtn(R.drawable.ic_launch, "Open DroidDeck") { openDroidDeck() }.also { ddButtons += it })
-            addView(iconBtn(R.drawable.ic_folder, "Choose DroidDeck folder") { onGrantButton() }.also { ddButtons += it; folderBtn = it })
-            addView(iconBtn(R.drawable.ic_article, "Log") { showLog() })
+            addView(iconBtn(Glyph.OPEN, "Open DroidDeck") { openDroidDeck() }.also { ddButtons += it })
+            addView(iconBtn(Glyph.FOLDER, "Choose DroidDeck folder") { onGrantButton() }.also { ddButtons += it; folderBtn = it })
+            addView(iconBtn(Glyph.LOG, "Log") { showLog() })
         }
 
         logText = TextView(this).apply {
@@ -268,11 +305,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(px(12), px(4), px(12), px(24))
             addView(banner())
             addView(group(rootRow()).apply { layoutParams = LinearLayout.LayoutParams(match, wrap).apply { topMargin = px(12) } })
-            addView(section("Thor fixes"))
+            addView(section("Thor fixes", Glyph.LIGHTNING))
             addView(group(ramRow(), bootRow()))
-            addView(section(OwnerFix.DROIDBRIDGE.name))
+            addView(section(OwnerFix.DROIDBRIDGE.name, Glyph.CUBE))
             addView(group(ownerRow(), loaderRow()))
-            addView(section("DroidDeck games"))
+            addView(section("DroidDeck games", Glyph.GAMEPAD))
             addView(group(*games.map { gameRow(it) }.toTypedArray()))
         }
         val listScroll = ScrollView(this).apply { addView(list) }
@@ -297,7 +334,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun banner(): View {
         bannerText = text("", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnPrimaryContainer)
-        grantBtn = MaterialButton(this).apply { text = "Choose folder"; setOnClickListener { onGrantButton() } }
+        grantBtn = MaterialButton(this).apply { text = "Choose folder"; withIcon(Glyph.FOLDER); setOnClickListener { onGrantButton() } }
         banner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -412,9 +449,9 @@ class MainActivity : AppCompatActivity() {
         buttons.forEach { box.addView(it, LinearLayout.LayoutParams(match, wrap)) }
     }
 
-    private fun detailSection(box: LinearLayout, title: String, body: String) {
-        box.addView(text(title, MR.style.TextAppearance_Material3_TitleSmall, MR.attr.colorPrimary).apply { setPadding(0, px(20), 0, px(6)) })
-        box.addView(text(body, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant).apply { setTextIsSelectable(true) })
+    private fun detailSection(box: LinearLayout, title: String, body: String, g: Glyph = Glyph.INFO) {
+        box.addView(text(title, MR.style.TextAppearance_Material3_TitleSmall, MR.attr.colorPrimary).apply { setPadding(px(EDGE), px(20), px(EDGE), px(6)); lead(g) })
+        box.addView(text(body, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant).apply { setPadding(px(EDGE), 0, px(EDGE), 0); setTextIsSelectable(true) })
     }
 
     private fun gameDetail(box: LinearLayout, g: Game) {
@@ -445,27 +482,20 @@ class MainActivity : AppCompatActivity() {
             addView(cover, LinearLayout.LayoutParams(w, h))
             addView(head, LinearLayout.LayoutParams(0, wrap, 1f).apply { marginStart = px(16) })
         })
-        val buttons = g.packs.mapIndexed { i, pack ->
-            val label = packLabel(g, pack)
-            val icon = packIcon(g, pack)
-            val b = if (i == 0) filled(label, icon, "pack:${pack.kind}") { onPack(g, pack) }
-            else outlined(label, icon, "pack:${pack.kind}") { onPack(g, pack) }
-            b.isEnabled = packEnabled(g, pack)
-            b
-        }
         g.needsBuild?.let { buildSection(box, g, it) }
-        detailButtons(box, *buttons.toTypedArray())
+        detailButtons(box, *g.packs.map { packButton(g, it) }.toTypedArray())
         if (!connected) box.addView(support(
             if (dd == null) "Install DroidDeck to apply these. The settings below show what they change."
             else "Choose DroidDeck's folder (the folder button at the top) to check the install and apply settings."
         ).apply { setPadding(0, px(4), 0, 0) })
-        detailSection(box, "Best settings", describe(g.settings))
-        (listOfNotNull(g.ui) + g.extras).forEach { detailSection(box, it.name, it.manual ?: describe(it)) }
-        if (g.notes.isNotEmpty()) detailSection(box, "Notes", g.notes.joinToString("\n\n") { "• $it" })
-        scanReports[g.id]?.let { detailSection(box, "Install check", it) }
+        detailSection(box, "Best settings", describe(g.settings), Glyph.TUNE)
+        (listOfNotNull(g.ui) + g.extras).forEach { detailSection(box, it.name, it.manual ?: describe(it), glyphFor(it)) }
+        if (g.notes.isNotEmpty()) detailSection(box, "Notes", g.notes.joinToString("\n\n") { "• $it" }, Glyph.NOTE)
+        scanReports[g.id]?.let { detailSection(box, "Install check", it, Glyph.SEARCH) }
         detailSection(
             box, "Current state",
             when { dd == null -> "DroidDeck isn't installed."; !connected -> "Choose DroidDeck's folder to read its current settings."; else -> stateCache[g.id] ?: "Reading…" },
+            Glyph.LIST,
         )
     }
 
@@ -496,15 +526,18 @@ class MainActivity : AppCompatActivity() {
             DroidDeckBuild.Fix.MISSING -> "$name doesn't have the fix. ${needs.why} Preview builds of DroidDeck have it."
             DroidDeckBuild.Fix.UNKNOWN -> "Couldn't tell whether this DroidDeck has the fix (offline, or a test build). ${needs.why} " +
                 "The newest Preview build of DroidDeck has it."
+        }, Glyph.WIFI)
+        detailButtons(box, when (fix) {
+            null -> stateButton(Mark.UNKNOWN, "${needs.title}: checking…", "Reading DroidDeck's version", "build", enabled = false) {}
+            DroidDeckBuild.Fix.HAS -> stateButton(Mark.ON, "${needs.title}: installed", "DroidDeck has it", "build") { say("$name has the fix. Nothing to do.") }
+            DroidDeckBuild.Fix.MISSING -> stateButton(Mark.OFF, "${needs.title}: not installed", "Tap to get it in DroidDeck", "build") { openPreviewUpdate(needs) }
+            DroidDeckBuild.Fix.UNKNOWN -> stateButton(Mark.UNKNOWN, "${needs.title}: can't tell", "Tap to get it in DroidDeck", "build") { openPreviewUpdate(needs) }
         })
-        if (fix == DroidDeckBuild.Fix.MISSING || fix == DroidDeckBuild.Fix.UNKNOWN) detailButtons(
-            box, filled("Get the fix in DroidDeck", R.drawable.ic_launch, "build") { openPreviewUpdate(needs) },
-        )
     }
 
     private fun openPreviewUpdate(needs: NeedsBuild) {
         val d = dd ?: return
-        MaterialAlertDialogBuilder(this).setTitle("${needs.title}: update DroidDeck")
+        dialog(Glyph.WIFI, "${needs.title}: update DroidDeck")
             .setMessage(
                 "This opens DroidDeck. On its Updates page, choose Preview, then install the build it offers. " +
                     "It installs over your current DroidDeck and keeps your games and settings.\n\n" +
@@ -538,7 +571,7 @@ class MainActivity : AppCompatActivity() {
         (logText.parent as? ViewGroup)?.removeView(logText)
         logText.setPadding(px(24), px(8), px(24), px(8))
         val scroll = ScrollView(this).apply { addView(logText) }
-        MaterialAlertDialogBuilder(this).setTitle("Log · v${BuildConfig.VERSION_NAME}")
+        dialog(Glyph.LOG, "Log · v${BuildConfig.VERSION_NAME}")
             .setView(scroll)
             .setPositiveButton("Close", null)
             .show()
@@ -569,7 +602,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun rootRow(): View {
         rootStatus = support("Checking…")
-        return listRow("root", leadIcon(R.drawable.ic_shield), "Root access", rootStatus, chevron()) { select("root") }
+        return listRow("root", leadIcon(Glyph.KEY), "Root access", rootStatus, chevron()) { select("root") }
     }
 
     /** Checks the root routes again (off the main thread) and updates the row and its details. */
@@ -597,13 +630,13 @@ class MainActivity : AppCompatActivity() {
         val ok = st != null && st.route != RootCheck.Route.NONE
         detailTitle(box, "Root access", when { st == null -> "Checking"; ok -> "Available"; else -> "Not available" },
             if (ok) Tone.GOOD else Tone.NEUTRAL, st?.line ?: "Checking…")
-        val buttons = arrayListOf(outlined("Check again", R.drawable.ic_refresh, "root:check") { refreshRoot() })
+        val buttons = arrayListOf(outlined("Check again", Glyph.REFRESH, "root:check") { refreshRoot() })
         when (st?.next) {
-            "shizuku_allow" -> buttons.add(0, filled("Allow in Shizuku", R.drawable.ic_shield, "root:shizuku") {
+            "shizuku_allow" -> buttons.add(0, filled("Allow in Shizuku", Glyph.KEY, "root:shizuku") {
                 pendingShizuku = { refreshRoot() }; ShizukuRoot.request()
             })
         }
-        if (st?.route == RootCheck.Route.NONE && st.next != "shizuku_allow") buttons.add(0, filled("Set up root helper", R.drawable.ic_build, "root:helper") {
+        if (st?.route == RootCheck.Route.NONE && st.next != "shizuku_allow") buttons.add(0, filled("Set up root helper", Glyph.WRENCH, "root:helper") {
             thread { offerRootSetup { refreshRoot() } }
         })
         detailButtons(box, *buttons.toTypedArray())
@@ -616,7 +649,7 @@ class MainActivity : AppCompatActivity() {
                 "su_denied" -> "Your root manager has a su, but it refused ThorFixer. Allow ThorFixer in it (Magisk, " +
                     "KernelSU or APatch), then tap Check again."
                 else -> ""
-            })
+            }, Glyph.TIP)
         }
         detailSection(box, "How ThorFixer gets root",
             "It uses the first of these that works:\n" +
@@ -640,7 +673,7 @@ class MainActivity : AppCompatActivity() {
                 if (on) onRamStart() else onRamStop()
             }
         }
-        return listRow("ram", leadIcon(R.drawable.ic_memory), "RAM fix", ramStatus, ramSwitch) { select("ram") }
+        return listRow("ram", leadIcon(Glyph.MEMORY), "RAM fix", ramStatus, ramSwitch) { select("ram") }
     }
 
     private fun bootRow(): View {
@@ -648,7 +681,7 @@ class MainActivity : AppCompatActivity() {
             contentDescription = "Start RAM fix at boot"
             setOnCheckedChangeListener { _, on -> if (!quiet && on != (ramBootOn == true)) onRamBoot() }
         }
-        return listRow(null, leadIcon(R.drawable.ic_refresh), "Start RAM fix at boot", support("Starts it again after every reboot"), ramBoot) {
+        return listRow(null, leadIcon(Glyph.ROCKET), "Start RAM fix at boot", support("Starts it again after every reboot"), ramBoot) {
             ramBoot.toggle()
         }
     }
@@ -705,11 +738,15 @@ class MainActivity : AppCompatActivity() {
         detailTitle(box, "RAM fix", chip, if (running) Tone.GOOD else Tone.NEUTRAL, line)
         detailButtons(
             box,
-            if (running) filled("Stop RAM fix", R.drawable.ic_power, "ram:toggle") { onRamStop() }
-            else filled("Start RAM fix", R.drawable.ic_power, "ram:toggle") { onRamStart() },
-            outlined("View log", R.drawable.ic_article, "ram:log") { showRamLog() },
+            when {
+                pending != null -> stateButton(Mark.PARTLY, if (pending.first) "RAM fix: starting" else "RAM fix: stopping", if (pending.first) "Tap to start again" else "Tap to stop again",
+                    "ram:toggle") { if (pending.first) onRamStart() else onRamStop() }
+                running -> stateButton(Mark.ON, "RAM fix: on", "Tap to stop", "ram:toggle") { onRamStop() }
+                else -> stateButton(Mark.OFF, "RAM fix: off", "Tap to start", "ram:toggle") { onRamStart() }
+            },
+            outlined("View log", Glyph.LOG, "ram:log") { showRamLog() },
         )
-        detailSection(box, "Recent activity", RamFix.summary(st?.log))
+        detailSection(box, "Recent activity", RamFix.summary(st?.log), Glyph.HISTORY)
         if (st?.upstream == true) detailSection(box, "AynRamScript is installed too",
             "AynRamScript's own copy is also set up on this Thor. Both use the same files, so only one runs at a " +
                 "time, and whichever started last decides which apps are watched. ThorFixer keeps any other settings " +
@@ -732,7 +769,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Tells the user to run a file from Downloads with the Thor's Run Script, with a button to Settings. */
     private fun runScriptDialog(title: String, message: String) {
-        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(message)
+        dialog(Glyph.GEAR, title).setMessage(message)
             .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_SETTINGS)) }
             .setNegativeButton("Later", null).show()
     }
@@ -855,7 +892,7 @@ class MainActivity : AppCompatActivity() {
             }
             main.post { text.text = out; scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
         }
-        val dlg = MaterialAlertDialogBuilder(this).setTitle("RAM fix log").setView(scroll)
+        val dlg = dialog(Glyph.LOG, "RAM fix log").setView(scroll)
             .setPositiveButton("Close", null)
             .setNeutralButton("Refresh", null)
             .show()
@@ -874,7 +911,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun ownerRow(): View {
         ownerStatus = support("Checking…")
-        return listRow("owner", leadIcon(R.drawable.ic_lock_open), "Fix file access", ownerStatus, chevron()) { select("owner") }
+        return listRow("owner", leadIcon(Glyph.FOLDER_USER), "Fix file access", ownerStatus, chevron()) { select("owner") }
     }
 
     private fun ownerInstalled(): Boolean {
@@ -892,6 +929,13 @@ class MainActivity : AppCompatActivity() {
         if (selected == "owner" || selected == "loader") refreshDetail()
     }
 
+    /** For a fix that is run, not switched on: green when its last run succeeded, red when it hasn't run or failed. */
+    private fun lastRunButton(name: String, report: String?, tag: String, onClick: () -> Unit) = when {
+        report.isNullOrBlank() -> stateButton(Mark.OFF, "$name: not run yet", "Tap to run", tag, onClick = onClick)
+        OwnerFix.succeeded(report) -> stateButton(Mark.ON, "$name: done", "Tap to run again", tag, onClick = onClick)
+        else -> stateButton(Mark.OFF, "$name: didn't finish", "Tap to try again", tag, onClick = onClick)
+    }
+
     private fun ownerDetail(box: LinearLayout) {
         val installed = ownerInstalled()
         val t = ownerTarget
@@ -899,10 +943,10 @@ class MainActivity : AppCompatActivity() {
         detailTitle(box, "${t.name} file access", if (installed) "Installed" else "Not detected", if (installed) Tone.GOOD else Tone.NEUTRAL, line)
         detailButtons(
             box,
-            filled("Fix file access", R.drawable.ic_build, "owner:fix") { onOwnerFix() },
-            outlined("View result", R.drawable.ic_article, "owner:result") { showOwnerReport() },
+            lastRunButton("File access", OwnerFix.report(this, t), "owner:fix") { onOwnerFix() },
+            outlined("View result", Glyph.LOG, "owner:result") { showOwnerReport() },
         )
-        if (!installed) detailSection(box, "Detection", OwnerFix.diagnose(this, OwnerFix.DROIDBRIDGE))
+        if (!installed) detailSection(box, "Detection", OwnerFix.diagnose(this, OwnerFix.DROIDBRIDGE), Glyph.SEARCH)
         detailSection(
             box, "What it does",
             "Files you copy into ${t.name}'s folder (Android/data/${t.pkg}) with a PC, a file manager or another app " +
@@ -1021,8 +1065,8 @@ class MainActivity : AppCompatActivity() {
         if (!prefs.getBoolean("agent_seen", false)) return
         detailSection(box, "Root helper",
             "Set up on this Thor: it runs ThorFixer's root jobs and starts at every boot. Remove it if you stop " +
-                "using ThorFixer's root fixes.")
-        detailButtons(box, outlined("Remove root helper", R.drawable.ic_undo, "agent:remove") {
+                "using ThorFixer's root fixes.", Glyph.SHIELD)
+        detailButtons(box, outlined("Remove root helper", Glyph.TRASH, "agent:remove") {
             thread {
                 say("Removing the root helper…")
                 if (RootAgent.remove(this)) {
@@ -1035,7 +1079,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRootSetup(name: String) {
-        MaterialAlertDialogBuilder(this).setTitle("One-time setup")
+        dialog(Glyph.SHIELD, "One-time setup")
             .setMessage(
                 "ThorFixer found no su or Shizuku root, so it uses a small root helper started by the Thor's own root runner. " +
                     "Set it up once:\n\n" +
@@ -1066,7 +1110,7 @@ class MainActivity : AppCompatActivity() {
         val text = body(r ?: "No result yet. Tap Fix file access, and if it uses Run Script, run that first.", 11.5f).apply {
             typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(px(24), px(8), px(24), px(8))
         }
-        MaterialAlertDialogBuilder(this).setTitle("${ownerTarget.name} file fix")
+        dialog(Glyph.FOLDER_USER, "${ownerTarget.name} file fix")
             .setView(ScrollView(this).apply { addView(text) })
             .setPositiveButton("Close", null).show()
         refreshOwner()
@@ -1082,7 +1126,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun loaderRow(): View {
         loaderStatus = support("Checking…")
-        return listRow("loader", leadIcon(R.drawable.ic_build), "Repair NeoForge install", loaderStatus, chevron()) { select("loader") }
+        return listRow("loader", leadIcon(Glyph.CUBE), "Repair NeoForge install", loaderStatus, chevron()) { select("loader") }
     }
 
     private fun loaderLine() = OwnerFix.summary(OwnerFix.readReport(this, OwnerFix.nfReportName(ownerTarget)))
@@ -1094,8 +1138,8 @@ class MainActivity : AppCompatActivity() {
             if (installed) Tone.GOOD else Tone.NEUTRAL, loaderLine() + "\nNeoForge $nfVersion · ${t.pkg}")
         detailButtons(
             box,
-            filled("Repair NeoForge", R.drawable.ic_build, "loader:run") { askNeoForgeVersion() },
-            outlined("View result", R.drawable.ic_article, "loader:result") { showLoaderReport() },
+            lastRunButton("NeoForge repair", OwnerFix.readReport(this, OwnerFix.nfReportName(t)), "loader:run") { askNeoForgeVersion() },
+            outlined("View result", Glyph.LOG, "loader:result") { showLoaderReport() },
         )
         detailSection(
             box, "What it does",
@@ -1119,7 +1163,7 @@ class MainActivity : AppCompatActivity() {
             setSelection(text.length)
         }
         val wrap = FrameLayout(this).apply { setPadding(px(24), px(8), px(24), 0); addView(input) }
-        MaterialAlertDialogBuilder(this).setTitle("NeoForge version")
+        dialog(Glyph.CUBE, "NeoForge version")
             .setMessage("The NeoForge version of your ${ownerTarget.name} instance, for example ${OwnerFix.NF_DEFAULT}.")
             .setView(wrap)
             .setPositiveButton("Repair") { _, _ ->
@@ -1155,7 +1199,7 @@ class MainActivity : AppCompatActivity() {
         val text = body(r ?: "No result yet. Tap Repair NeoForge, and if it uses Run Script, run that first.", 11.5f).apply {
             typeface = Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(px(24), px(8), px(24), px(8))
         }
-        MaterialAlertDialogBuilder(this).setTitle("NeoForge repair")
+        dialog(Glyph.CUBE, "NeoForge repair")
             .setView(ScrollView(this).apply { addView(text) })
             .setPositiveButton("Close", null).show()
         refreshOwner()
@@ -1187,7 +1231,7 @@ class MainActivity : AppCompatActivity() {
             // Only what's been done (or needs an update); "not applied" for every pack was noise.
             val states = r.game.packs.filter { it.manual == null && isApplied(r.game, it) }.map { pack ->
                 val label = if (pack.kind == Pack.SETTINGS) "Settings" else pack.short.replaceFirstChar { it.uppercase() }
-                "$label " + if (isOutdated(r.game, pack)) "update available" else "applied"
+                "$label " + when { missed(r.game, pack) -> "partly applied"; isOutdated(r.game, pack) -> "update available"; else -> "applied" }
             }
             val install = when {
                 dd == null -> "Needs DroidDeck"
@@ -1201,21 +1245,32 @@ class MainActivity : AppCompatActivity() {
         if (games.any { it.id == selected }) refreshDetail()
     }
 
-    /** Button label for [pack]: what tapping it does next. */
-    private fun packLabel(g: Game, pack: Pack): String {
-        val on = isApplied(g, pack)
-        return when {
-            pack.manual != null -> "${pack.short.replaceFirstChar { it.uppercase() }}: how-to"
-            on && isOutdated(g, pack) -> if (pack.kind == Pack.SETTINGS) "Update settings" else "Update ${pack.short}"
-            pack.kind == Pack.SETTINGS -> if (on) "Revert best settings" else "Apply best settings"
-            on -> "Revert ${pack.short}"
-            else -> "Apply ${pack.short}"
-        }
+    /** Whether [pack] is in place: applied in full, in part, an older version of it, or not at all. */
+    private fun packMark(g: Game, pack: Pack): Mark = when {
+        !isApplied(g, pack) -> Mark.OFF
+        missed(g, pack) || isOutdated(g, pack) -> Mark.PARTLY
+        else -> Mark.ON
     }
 
-    private fun packIcon(g: Game, pack: Pack): Int {
-        val on = isApplied(g, pack)
-        return if (on && pack.manual == null && isOutdated(g, pack)) R.drawable.ic_refresh else iconFor(pack, on)
+    private fun packButton(g: Game, pack: Pack): MaterialButton {
+        val name = pack.short.replaceFirstChar { it.uppercase() }
+        val tag = "pack:${pack.kind}"
+        if (pack.manual != null) return outlined("$name: how-to", Glyph.INFO, tag) { onPack(g, pack) }.apply { isEnabled = packEnabled(g, pack) }
+        val mark = packMark(g, pack)
+        val enabled = packEnabled(g, pack)
+        val (state, hint) = when {
+            mark == Mark.OFF -> "not applied" to "Tap to apply"
+            mark == Mark.ON -> "applied" to "Tap to revert"
+            missed(g, pack) -> "partly applied" to "Tap to try again"
+            else -> "update available" to "Tap to update"
+        }
+        val why = when {
+            enabled -> hint
+            working -> "Working…"
+            !installs.containsKey(g.id) -> if (dd == null) "Needs DroidDeck" else "Choose DroidDeck's folder first"
+            else -> "Game not installed"
+        }
+        return stateButton(mark, "$name: $state", why, tag, enabled) { onPack(g, pack) }
     }
 
     /**
@@ -1231,33 +1286,39 @@ class MainActivity : AppCompatActivity() {
      * True when the applied version of [p] differs from the one bundled now (or predates fingerprints),
      * so the button offers to update it.
      */
-    private fun isOutdated(g: Game, p: Pack): Boolean {
-        val f = File(filesDir, "applied/" + if (p.kind == Pack.SETTINGS) "${g.id}.json" else "${g.id}.${p.kind}.json")
-        val saved = runCatching { org.json.JSONObject(f.readText()).optString("fingerprint") }.getOrDefault("")
-        return saved != p.fingerprint()
+    private fun isOutdated(g: Game, p: Pack) = record(g, p)?.optString("fingerprint") != p.fingerprint()
+
+    /** True when the last apply couldn't do every step. */
+    private fun missed(g: Game, p: Pack) = (record(g, p)?.optJSONArray(Applier.MISSED)?.length() ?: 0) > 0
+
+    private fun recordFile(g: Game, p: Pack) =
+        File(filesDir, "applied/" + if (p.kind == Pack.SETTINGS) "${g.id}.json" else "${g.id}.${p.kind}.json")
+
+    private fun record(g: Game, p: Pack) = runCatching { org.json.JSONObject(recordFile(g, p).readText()) }.getOrNull()
+
+    /** Icon for a pack's section. */
+    private fun glyphFor(p: Pack): Glyph = when (p.kind) {
+        Pack.UI -> Glyph.TEXT_SIZE
+        "controller" -> Glyph.GAMEPAD
+        "audio" -> Glyph.AUDIO
+        else -> Glyph.TUNE
     }
 
-    /** Glyph for a pack button: what it will do next (apply something, revert, or show a how-to). */
-    private fun iconFor(p: Pack, applied: Boolean): Int = when {
-        p.manual != null -> R.drawable.ic_info
-        applied -> R.drawable.ic_undo
-        p.kind == Pack.SETTINGS -> R.drawable.ic_tune
-        p.kind == Pack.UI -> R.drawable.ic_format_size
-        p.kind == "controller" -> R.drawable.ic_gamepad
-        else -> R.drawable.ic_tune
-    }
-
-    /** Leading icon, tinted like the button's text (so it greys out with it). */
-    private fun MaterialButton.withIcon(res: Int) {
-        setIconResource(res)
-        iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-        iconSize = px(18)
-        iconPadding = px(6)
+    /** Leading icon at the button's start edge, text lined up beside it; tinted like the button's text (so it greys out with it). */
+    private fun MaterialButton.withIcon(g: Glyph) {
+        icon = g.drawable(this@MainActivity, px(ICON))
+        iconGravity = MaterialButton.ICON_GRAVITY_START
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+        iconSize = px(ICON)
+        iconPadding = px(ICON_GAP)
+        setPaddingRelative(px(EDGE), paddingTop, px(EDGE), paddingBottom)
         iconTint = textColors
+        // Every button with an icon is the same height, whether it has one line of text or two.
+        minHeight = px(BUTTON); cornerRadius = px(20)
     }
 
-    private fun isApplied(g: Game, p: Pack) =
-        File(filesDir, "applied/" + if (p.kind == Pack.SETTINGS) "${g.id}.json" else "${g.id}.${p.kind}.json").isFile
+    private fun isApplied(g: Game, p: Pack) = recordFile(g, p).isFile
 
     private fun busy(b: Boolean) = main.post { working = b; refreshButtons() }
 
@@ -1289,8 +1350,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Explains the folder grant, then opens the picker on DroidDeck's folder. */
     private fun explainAndPick(d: DroidDeck) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Choose DroidDeck's folder")
+        dialog(Glyph.FOLDER, "Choose DroidDeck's folder")
             .setMessage(
                 "This app reads and changes DroidDeck's settings through Android's file picker. No root is needed.\n\n" +
                     "Next, the picker opens on DroidDeck's folder. If it doesn't, tap the menu (☰) and pick \"DroidDeck\". " +
@@ -1310,8 +1370,7 @@ class MainActivity : AppCompatActivity() {
         if (connected && lib != null) {
             val docId = if (lib.startsWith("/storage/emulated/0")) "primary:" + lib.removePrefix("/storage/emulated/0").trimStart('/')
             else lib.removePrefix("/storage/").substringBefore('/') + ":" + lib.removePrefix("/storage/").substringAfter('/', "")
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Grant a Steam library folder")
+            dialog(Glyph.FOLDER, "Grant a Steam library folder")
                 .setMessage("DroidDeck has a Steam library at:\n\n$lib\n\nIn the picker, open that folder, then tap \"Use this folder\" and \"Allow\".")
                 .setPositiveButton("Open picker") { _, _ ->
                     pickFolder.launch(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId))
@@ -1343,8 +1402,7 @@ class MainActivity : AppCompatActivity() {
                 accessPrefs.edit().putStringSet("libraries", libs).apply()
                 connect(d, Uri.parse(accessPrefs.getString("tree:${d.pkg}", null)!!))
             }
-            else -> MaterialAlertDialogBuilder(this)
-                .setTitle("That's not DroidDeck's folder")
+            else -> dialog(Glyph.WARN, "That's not DroidDeck's folder")
                 .setMessage("Pick the folder called \"DroidDeck\" (from the picker's ☰ menu) itself, not a folder inside it or somewhere else.")
                 .setPositiveButton("Try again") { _, _ -> pickFolder.launch(d.providerRoot) }
                 .setNegativeButton("Cancel", null)
@@ -1448,18 +1506,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun onPack(g: Game, pack: Pack) {
         if (pack.manual != null) {
-            MaterialAlertDialogBuilder(this).setTitle("${g.name}: ${pack.name}").setMessage(pack.manual)
+            dialog(Glyph.INFO, "${g.name}: ${pack.name}").setMessage(pack.manual)
                 .setPositiveButton("OK", null).show()
             return
         }
         val d = requireReady() ?: return
-        if (isApplied(g, pack) && isOutdated(g, pack)) {
+        if (packMark(g, pack) == Mark.PARTLY) {
+            val retry = missed(g, pack)
             // A newer profile is bundled: re-applying reverts the old one first, then applies the new one.
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Update ${pack.short} for ${g.name}?")
-                .setMessage("This version of the app has a newer ${pack.name.lowercase()} profile. Updating puts back what the " +
-                    "old one changed, then applies the new one.\n\n" + describe(pack) + "\n\n$CLOSE_FIRST")
-                .setPositiveButton("Update") { _, _ -> run(d, g) { it.apply(g, pack) } }
+            dialog(Glyph.REFRESH, if (retry) "Try ${pack.short} again for ${g.name}?" else "Update ${pack.short} for ${g.name}?")
+                .setMessage((if (retry) "Not everything could be applied last time. If the game has never been started, start it once and quit " +
+                    "first, so it creates its settings files. The log says what was missing." else
+                    "This version of the app has a newer ${pack.name.lowercase()} profile. Updating puts back what the " +
+                    "old one changed, then applies the new one.") + "\n\n" + describe(pack) + "\n\n$CLOSE_FIRST")
+                .setPositiveButton(if (retry) "Try again" else "Update") { _, _ -> run(d, g, pack) { it.apply(g, pack) } }
                 .setNegativeButton("Revert instead") { _, _ -> run(d, g) { it.revert(g, pack) } }
                 .setNeutralButton("Force stop DroidDeck") { _, _ ->
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${d.pkg}")))
@@ -1474,7 +1534,7 @@ class MainActivity : AppCompatActivity() {
             if (pack.kind == Pack.SETTINGS) "Apply the best settings for ${g.name}?" else "${pack.name} for ${g.name}?",
             describe(pack) + "\n\n$CLOSE_FIRST\n\nYour files are backed up, and tapping again reverts everything.",
             "Apply", d,
-        ) { run(d, g) { it.apply(g, pack) } }
+        ) { run(d, g, pack) { it.apply(g, pack) } }
     }
 
     private fun describe(p: Pack) = buildString {
@@ -1487,7 +1547,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirm(title: String, msg: String, ok: String, d: DroidDeck, action: () -> Unit) {
-        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(msg)
+        dialog(Glyph.TUNE, title).setMessage(msg)
             .setPositiveButton(ok) { _, _ -> action() }
             .setNegativeButton("Cancel", null)
             // Without root this app can't close DroidDeck itself; Android's App info page can.
@@ -1498,12 +1558,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        /** One icon layout for rows, headings and buttons, in dp: start edge, icon size, gap to the text. */
+        const val EDGE = 16
+        const val ICON = 24
+        const val ICON_GAP = 16
+        const val BUTTON = 72
         const val CLOSE_FIRST = "Close DroidDeck first: if a Steam session is running, Steam rewrites its config when it " +
             "exits and can undo the change. Tap Force stop DroidDeck to open its App info page, tap Force stop, " +
             "then come back here."
     }
 
-    private fun run(d: DroidDeck, g: Game, action: (Applier) -> Unit) {
+    private fun run(d: DroidDeck, g: Game, pack: Pack? = null, action: (Applier) -> Unit) {
         logText.text = ""
         busy(true)
         thread {
@@ -1515,7 +1580,11 @@ class MainActivity : AppCompatActivity() {
                 log("ERROR: ${e.message}")
             } finally {
                 busy(false)
-                say(if (failed) "${g.name}: something went wrong. Open the log for details." else "${g.name}: done")
+                say(when {
+                    failed -> "${g.name}: something went wrong. Open the log for details."
+                    pack != null && missed(g, pack) -> "${g.name}: only partly applied. The log says what was missing."
+                    else -> "${g.name}: done"
+                })
                 main.post { refreshButtons(); loadState(g) }
             }
         }

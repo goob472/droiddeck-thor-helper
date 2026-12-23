@@ -68,7 +68,10 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
         val tweaksState = JSONObject()
         carried.forEach { (id, record) -> tweaksState.put(id, record) }
         state.put("tweaks", tweaksState)
+        // What couldn't be applied; replaced at the end, so a run that breaks off never counts as applied.
+        state.put(MISSED, JSONArray().put("stopped before it finished"))
         stateFile(game, pack.kind).writeText(state.toString(2))
+        val missed = ArrayList<String>()
 
         // 1. Per-game environment (FEX preset + fixes).
         val entries = pack.env
@@ -103,6 +106,7 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
                 launch.put(cfg, if (old == null) JSONObject().put("absent", true) else JSONObject().put("value", old))
                 log("Launch options: \"$merged\" (${cfg.substringAfter("/userdata/").substringBefore('/')})")
             }
+            if (launch.length() == 0) missed += "Steam launch options"
             state.put("launch", launch)
             stateFile(game, pack.kind).writeText(state.toString(2))
         }
@@ -113,26 +117,27 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
             if (install == null) log("${game.name} is not installed in any Steam library DroidDeck uses. Skipping game-file tweaks.")
             else log("Found ${game.name} at ${install.gameDir}")
         }
-        val missed = ArrayList<String>()
         for (t in pack.tweaks) {
             if (install == null) break
             try {
                 when (t.type) {
                     "renameFiles" -> tweaksState.put(t.id, renameFiles(install, t))
-                    "iniMerge" -> iniMerge(install, t)?.let { tweaksState.put(t.id, it) }
-                    "wineReg" -> wineReg(install, t)?.let { tweaksState.put(t.id, it) }
-                    "iniKey" -> iniKey(install, t)?.let { tweaksState.put(t.id, it) }
-                    "forceProton", "steamInput", "controllerLayout" -> {
+                    "replaceBytes" -> replaceBytes(install, t) { tweaksState.put(t.id, it); stateFile(game, pack.kind).writeText(state.put("tweaks", tweaksState).toString(2)) }
+                    "iniMerge", "wineReg", "iniKey", "modZip", "forceProton", "steamInput", "controllerLayout" -> {
                         val done = when (t.type) {
+                            "iniMerge" -> iniMerge(install, t)
+                            "wineReg" -> wineReg(install, t)
+                            "iniKey" -> iniKey(install, t)
+                            "modZip" -> modZip(game, install, t)
                             "forceProton" -> forceProton(scope)
                             "steamInput" -> steamInput(scope, t.json.getString("value"))
                             else -> controllerLayout(scope, t)
                         }
-                        if (done == null) missed += t.name else tweaksState.put(t.id, done)
+                        if (done == null || done.optBoolean("partial")) missed += t.name
+                        if (done != null) tweaksState.put(t.id, done)
                     }
                     "resetFile" -> if (t.id in carried) log("  ${t.name}: already done, keeping the file the game has now.")
                     else resetFile(game, install, t) { tweaksState.put(t.id, it); stateFile(game, pack.kind).writeText(state.put("tweaks", tweaksState).toString(2)) }
-                    "modZip" -> modZip(game, install, t)?.let { tweaksState.put(t.id, it) }
                     else -> log("Unknown tweak type ${t.type}")
                 }
             } catch (e: Exception) {
@@ -145,8 +150,10 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
         state.put("tweaks", tweaksState)
         if (install != null) state.put("install", install.gameDir).put("prefix", install.prefix ?: JSONObject.NULL)
         stateFile(game, pack.kind).writeText(state.toString(2))
-        if (missed.isNotEmpty()) log("NOT APPLIED: ${missed.joinToString("; ")}. See the lines above, then revert and apply again.")
-        log("Done: ${pack.name} applied. Open DroidDeck and launch ${game.name}. The changes apply from the next game launch.")
+        state.put(MISSED, JSONArray(missed))
+        stateFile(game, pack.kind).writeText(state.toString(2))
+        if (missed.isNotEmpty()) log("NOT APPLIED: ${missed.joinToString("; ")}. See the lines above, then apply again.")
+        else log("Done: ${pack.name} applied. Open DroidDeck and launch ${game.name}. The changes apply from the next game launch.")
     }
 
     /** Pins the game to DroidDeck's current default Proton, so its Windows build is used, not a Linux one. */
@@ -201,7 +208,9 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
     }
 
     private fun renameFiles(install: DroidDeck.Install, t: Tweak): JSONObject {
-        val dir = install.gameDir + "/" + t.json.getString("dir")
+        val dir = t.json.getString("dir").split('/').fold(install.gameDir) { cur, part ->
+            cur + "/" + (Storage.list(cur).firstOrNull { it.equals(part, ignoreCase = true) } ?: part)
+        }
         val prefixes = t.json.getJSONArray("prefixes").let { a -> (0 until a.length()).map { a.getString(it) } }
         val suffix = t.json.optString("suffix")
         val renamed = JSONArray()
@@ -213,6 +222,36 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
         }
         if (renamed.length() == 0) log("  ${t.name}: nothing to rename in $dir")
         return JSONObject().put("dir", dir).put("files", renamed)
+    }
+
+    /**
+     * Swaps one piece of text for another of the same length inside the game's binary files, where nothing
+     * can move. Each place changed is [record]ed before anything is written; revert puts back only those.
+     */
+    private fun replaceBytes(install: DroidDeck.Install, t: Tweak, record: (JSONObject) -> Unit) {
+        val find = t.json.getString("find").toByteArray(Charsets.US_ASCII)
+        val with = t.json.getString("with").toByteArray(Charsets.US_ASCII)
+        val files = t.json.getJSONArray("files")
+        val saved = JSONArray()
+        val writes = ArrayList<Pair<String, ByteArray>>()
+        var already = 0
+        for (i in 0 until files.length()) {
+            val rel = files.getString(i)
+            val path = dd.resolveIgnoringCase(install.gameDir, rel) ?: fail("$rel isn't in the game folder")
+            val bytes = Storage.readBytes(path) ?: fail("could not read $rel, so nothing was changed")
+            val at = Patch.find(bytes, find)
+            if (at.isEmpty()) { already += Patch.find(bytes, with).size; continue }
+            saved.put(JSONObject().put("path", path).put("at", JSONArray(at)))
+            writes += path to Patch.put(bytes, at, with)
+        }
+        if (writes.isEmpty() && already == 0) fail("the text to change wasn't found, so this may be another version of the game")
+        record(JSONObject().put("patched", saved).put("find", t.json.getString("find")).put("with", t.json.getString("with")))
+        for ((path, bytes) in writes) {
+            val r = Storage.writeBytes(path, bytes)
+            if (!r.ok) fail("could not write ${path.substringAfterLast('/')}: ${r.err}")
+            log("  patched ${path.substringAfterLast('/')}")
+        }
+        if (writes.isEmpty()) log("  ${t.name}: the files already have this change.")
     }
 
     /**
@@ -366,7 +405,7 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
         }
         if (prev.length() == 0) return null
         write(path, text)
-        return JSONObject().put("regPath", path).put("key", key).put("prev", prev)
+        return JSONObject().put("regPath", path).put("key", key).put("prev", prev).put("partial", prev.length() < numbers.length())
     }
 
     fun revert(game: Game, pack: Pack) {
@@ -401,6 +440,21 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
                     for (i in 0 until files.length()) {
                         val n = files.getString(i)
                         if (Storage.rename("$dir/$n$BAK", "$dir/$n").ok) log("  restored $n")
+                    }
+                } else if (t.has("patched")) {
+                    val files = t.getJSONArray("patched")
+                    val find = t.getString("find").toByteArray(Charsets.US_ASCII)
+                    val with = t.getString("with").toByteArray(Charsets.US_ASCII)
+                    for (i in 0 until files.length()) {
+                        val f = files.getJSONObject(i)
+                        val name = f.getString("path").substringAfterLast('/')
+                        // Gone or replaced since (a game update, for example): there's nothing of ours to undo.
+                        val bytes = Storage.readBytes(f.getString("path")) ?: continue
+                        val at = f.getJSONArray("at").let { a -> (0 until a.length()).map { a.getInt(it) } }.filter { Patch.matches(bytes, it, with) }
+                        if (at.isEmpty()) continue
+                        val r = Storage.writeBytes(f.getString("path"), Patch.put(bytes, at, find))
+                        if (!r.ok) fail("Could not restore $name: ${r.err}")
+                        log("  restored $name")
                     }
                 } else if (t.has("protonGames")) {
                     val root = SteamSettings.parseGames(Storage.readText(dd.protonGames)) ?: continue
@@ -542,13 +596,18 @@ class Applier(private val ctx: Context, private val dd: DroidDeck, private val l
         }
         for (p in game.packs) {
             val label = p.short.replaceFirstChar { it.uppercase() }
-            sb.appendLine("$label: " + if (p.manual != null) "in-game only" else if (appliedState(game, p.kind) != null) "APPLIED" else "not applied")
+            sb.appendLine("$label: " + if (p.manual != null) "in-game only" else appliedState(game, p.kind).let { s ->
+                val missed = s?.optJSONArray(MISSED)
+                if (s == null) "not applied" else if (missed == null || missed.length() == 0) "APPLIED" else "partly applied, missing: ${missed.join(", ")}"
+            })
         }
         return sb.toString().trimEnd()
     }
 
     companion object {
         const val BAK = ".ddhbak"
+        /** In an applied record: the steps that couldn't be done. */
+        const val MISSED = "missed"
 
         /** A settings file for the details view: as text if it is text, otherwise as hex. */
         fun preview(bytes: ByteArray, max: Int = 2048): String {

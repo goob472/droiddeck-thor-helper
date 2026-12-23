@@ -484,6 +484,133 @@
         "since": 1797953317000,
         "why": "It lets Windows games see that the network has internet, the likely cause of \"Connect to the internet to continue playing\"."
       }
+    },
+    {
+      "id": "deblob",
+      "name": "de Blob",
+      "steamAppId": 532320,
+      "installDir": "de Blob",
+      "detectFiles": [
+        "deBlob.exe"
+      ],
+      "summary": "32-bit Direct3D 11 port of the Wii game. Light on the GPU, with no frame rate cap of its own.",
+      "notes": [
+        "Play with a controller. ProtonDB players report laggy keyboard and mouse input, and a camera that keeps turning until the mouse moves back.",
+        "Use Steam's normal Play option. The settings launcher (the second option) often doesn't open under Proton; the game runs without it, at the screen's resolution.",
+        "Older Proton versions (5 and 6) crashed often in this game. Most reports from Proton 7 on say it runs well, so keep DroidDeck's current Proton. One player still saw lag spikes of 2-5 seconds.",
+        "If it still crashes, turn on full TSO for this game in DroidDeck's Game environment (FEX_VECTORTSOENABLED=1 and FEX_MEMCPYSETTSOENABLED=1).",
+        "The settings are based on reports from PCs and the Steam Deck. They haven't been measured on a Thor."
+      ],
+      "env": {
+        "DXVK_CONFIG": "dxgi.maxFrameRate = 60",
+        "PROTON_FORCE_LARGE_ADDRESS_AWARE": "1"
+      },
+      "profile": {
+        "name": "Best compatibility + performance",
+        "description": "FEX Performance + TSO, a 60 fps cap to save battery and heat, more memory for the 32-bit game (Valve sets this for it too), and no logo movies at start.",
+        "fex": {
+          "FEX_TSOENABLED": "1",
+          "FEX_VECTORTSOENABLED": "0",
+          "FEX_MEMCPYSETTSOENABLED": "0",
+          "FEX_HALFBARRIERTSOENABLED": "0",
+          "FEX_X87REDUCEDPRECISION": "1",
+          "FEX_MULTIBLOCK": "1"
+        }
+      },
+      "tweaks": [
+        {
+          "id": "skip_intro",
+          "name": "Skip the logo movies",
+          "description": "Renames them, so revert can put them back.",
+          "type": "renameFiles",
+          "dir": "Data/Movies",
+          "prefixes": [
+            "logoMovie",
+            "THQNORDIC_LOGO"
+          ],
+          "suffix": ".ogv"
+        }
+      ],
+      "ui": {
+        "name": "UI scale (not available)",
+        "description": "No UI scale setting found.",
+        "manual": "de Blob has no UI or text scale setting. Its text and icons are smaller than in the Wii version, and no mod that enlarges them was found."
+      }
+    },
+    {
+      "id": "deblob2",
+      "name": "de Blob 2",
+      "steamAppId": 563190,
+      "installDir": "de Blob 2",
+      "detectFiles": [
+        "deBlob2.exe"
+      ],
+      "summary": "32-bit Direct3D 11 port with no frame rate cap. Has a sound bug the audio fix below removes.",
+      "notes": [
+        "Inked sounds that never stop: on PC, Blob keeps making disgusted noises after washing the ink off, until you lose a life or leave the stage. Audio fix switches those sounds off.",
+        "Crackling: ProtonDB players report crackly sound, so the best settings give this game a larger audio buffer. If it still crackles, set WINE_AUDIO_DRIVER=pulse and PULSE_LATENCY_MSEC=60 in DroidDeck's Game environment.",
+        "Use Steam's normal Play option. The settings launcher (the second option) may not open under Proton; the game always runs at the screen's resolution.",
+        "A slightly squashed picture with black bars was reported on the Steam Deck. The game is made for 16:9, which the Thor's main screen is.",
+        "The settings are based on reports from PCs and the Steam Deck. They haven't been measured on a Thor."
+      ],
+      "env": {
+        "AUDIO_DIRECT_MS": "100",
+        "AUDIO_DIRECT_PERIOD_MS": "25",
+        "DXVK_CONFIG": "dxgi.maxFrameRate = 60"
+      },
+      "profile": {
+        "name": "Best compatibility + performance",
+        "description": "FEX Performance + TSO, a larger audio buffer against crackling, a 60 fps cap to save battery and heat, and no logo movies at start.",
+        "fex": {
+          "FEX_TSOENABLED": "1",
+          "FEX_VECTORTSOENABLED": "0",
+          "FEX_MEMCPYSETTSOENABLED": "0",
+          "FEX_HALFBARRIERTSOENABLED": "0",
+          "FEX_X87REDUCEDPRECISION": "1",
+          "FEX_MULTIBLOCK": "1"
+        }
+      },
+      "tweaks": [
+        {
+          "id": "skip_intro",
+          "name": "Skip the logo movies",
+          "description": "Renames them, so revert can put them back.",
+          "type": "renameFiles",
+          "dir": "Data/Movies",
+          "prefixes": [
+            "logoMovie",
+            "sizzle",
+            "THQNORDIC_LOGO"
+          ],
+          "suffix": ".ogv"
+        }
+      ],
+      "ui": {
+        "name": "UI scale (not available)",
+        "description": "No UI scale setting found.",
+        "manual": "de Blob 2 has no UI or text scale setting. Valve's Steam Deck test notes that some of its text is small, and no mod that enlarges it was found."
+      },
+      "extras": [
+        {
+          "kind": "audio",
+          "short": "audio fix",
+          "name": "Inked sound loop fix",
+          "description": "Stops Blob's inked noises from looping forever, by pointing those sounds at nothing in the game's two sound index files. This is the fix from PCGamingWiki, done for you. You won't hear Blob complain when inked; everything else is unchanged. Verifying the game's files in Steam undoes it.",
+          "tweaks": [
+            {
+              "id": "inked_loop",
+              "name": "Game.fev and Game_Low_Memory.fev: blob_vo_inkd becomes blob_vo_none",
+              "type": "replaceBytes",
+              "files": [
+                "Data/Sound/EN/Game.fev",
+                "Data/Sound/EN/Game_Low_Memory.fev"
+              ],
+              "find": "blob_vo_inkd",
+              "with": "blob_vo_none"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

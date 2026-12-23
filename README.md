@@ -58,13 +58,15 @@ folder** and **Log**. The icon is an adaptive icon, including a monochrome versi
 
 Each game row shows its cover art (Steam's 600x900 library capsule from its public CDN, cached on the
 device, with DroidDeck's local Steam cache as the offline fallback), its install state and what is applied.
-Its details have one button per pack:
+Its details have one button per pack. The button's color, icon and words show its state: **green** is applied,
+**red** is not applied, **amber** is only partly applied or has an update. Tapping it applies or reverts:
 
-* **Apply best settings / Revert settings**: the compatibility and performance profile below.
-* **Apply UI mod / Revert UI mod**: makes the game's UI larger and easier to read on the Thor's
+* **Best settings**: the compatibility and performance profile below.
+* **UI mod**: makes the game's UI larger and easier to read on the Thor's
   6-inch screen. It is applied and reverted separately from the settings.
-* **Apply controller fix / Revert controller fix** (Dead Rising games): installs a community fix mod
+* **Controller fix** (Dead Rising games): installs a community fix mod
   from its author's official GitHub release, after checking its SHA-256.
+* **Audio fix** (de Blob 2): stops a sound that loops forever.
 
 The details also list every change, the notes, the install check and what DroidDeck currently has for the game.
 
@@ -92,7 +94,7 @@ Unreal Engine 4.25, Direct3D 11, **Denuvo**. It hangs on the spinning-shark load
 * Kept from v1: `FEX_SMCCHECKS=full` and `FEX_HIDEHYPERVISORBIT=1` for Denuvo, `OPENSSL_ia32cap=:~0x20000000`,
   skipped intro MP4s, handheld `Engine.ini` tweaks, and `-USEALLAVAILABLECORES`.
 
-When a newer profile is bundled than the one applied, the game's button reads **Update settings**, which
+When a newer profile is bundled than the one applied, the game's button turns amber and reads **update available**; tapping it
 reverts the old profile and applies the new one.
 
 ### Monster Hunter: World (582010)
@@ -161,6 +163,18 @@ Online-only, Vulkan, 64-bit.
   Preview builds share the Stable version name, so the APK's checksum is looked up in DroidDeck's public build
   catalog (`needsBuild` in `games.json`).
 * FEX: Performance + TSO.
+
+### de Blob (532320) and de Blob 2 (563190)
+
+32-bit Direct3D 11 ports with no frame rate cap. Settings are based on ProtonDB reports, not measured on a Thor.
+
+* FEX: Performance + TSO. `DXVK_CONFIG=dxgi.maxFrameRate = 60` saves battery and heat.
+* Logo movies in `Data/Movies` are renamed (revert puts them back).
+* de Blob: `PROTON_FORCE_LARGE_ADDRESS_AWARE=1`, which Valve's own compatibility data also sets for it.
+* de Blob 2: a larger DirectAudio buffer, since players report crackling.
+* de Blob 2 **Audio fix**: replaces `blob_vo_inkd` with `blob_vo_none` in `Game.fev` and `Game_Low_Memory.fev`
+  ([PCGamingWiki](https://www.pcgamingwiki.com/wiki/De_Blob_2#Looping_inked_audio)), so the inked voice no longer loops
+  forever. Same length, and revert undoes only the places it changed.
 
 ## RAM fix (root): loading-screen kills on the AYN Thor
 
@@ -297,3 +311,7 @@ game detection, apply and revert can all be tested on an emulator. It is never r
 ```
 
 Without a `signing.properties` file, the build is signed with the debug key.
+
+## Icons
+
+Icons are [Phosphor Icons](https://phosphoricons.com) 2.1.2 (Fill), MIT licence, bundled in `app/src/main/assets/icons`.

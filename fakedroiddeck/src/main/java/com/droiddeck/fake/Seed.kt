@@ -53,6 +53,14 @@ object Seed {
         manifest(2325290, "Sky Children of the Light")
         put("steamapps/common/Sky Children of the Light/Sky.exe", "MZ fake")
 
+        // de Blob 2: with logo movies and the two sound index files the audio fix edits.
+        manifest(563190, "de Blob 2")
+        put("steamapps/common/de Blob 2/deBlob2.exe", "MZ fake")
+        put("steamapps/common/de Blob 2/Data/Movies/logoMovie.bik.ogv", "fake movie")
+        put("steamapps/common/de Blob 2/Data/Movies/story.bik.ogv", "fake movie")
+        for (f in listOf("Game.fev", "Game_Low_Memory.fev"))
+            put("steamapps/common/de Blob 2/Data/Sound/EN/$f", "FEV1 blob_vo_inkd_01 blob_vo_jump blob_vo_inkd_02")
+
         // HITMAN: Steam has a manifest, but the game files are incomplete (no executable).
         manifest(1659040, "HITMAN 3")
         put("steamapps/common/HITMAN 3/Launcher.exe", "MZ fake")

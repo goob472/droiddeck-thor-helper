@@ -238,6 +238,9 @@ object OwnerFix {
     /** The last report the root script left in this app's folder, or null if it hasn't run. */
     fun report(ctx: Context, t: Target): String? = readReport(ctx, reportName(t))
 
+    /** True when a report's last result says the job was done. */
+    fun succeeded(report: String) = report.lines().lastOrNull { it.startsWith("RESULT: ") }?.startsWith("RESULT: done") == true
+
     /** "RESULT: …" from a report, with its time. */
     fun summary(report: String?): String {
         if (report.isNullOrBlank()) return "Not run yet."
