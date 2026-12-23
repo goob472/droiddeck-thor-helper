@@ -1,9 +1,7 @@
 name: Build and release APK
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md"]
+  # Releases are built locally with release.sh. This only runs when started by hand.
   workflow_dispatch:
 
 permissions:
