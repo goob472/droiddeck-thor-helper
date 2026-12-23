@@ -110,6 +110,7 @@ class MainActivity : AppCompatActivity() {
         refreshOwner()
         refreshRoot()
         resumePendingRoot()
+        checkBuild()
     }
 
     // ---------- UI construction ----------
@@ -452,6 +453,7 @@ class MainActivity : AppCompatActivity() {
             b.isEnabled = packEnabled(g, pack)
             b
         }
+        g.needsBuild?.let { buildSection(box, g, it) }
         detailButtons(box, *buttons.toTypedArray())
         if (!connected) box.addView(support(
             if (dd == null) "Install DroidDeck to apply these. The settings below show what they change."
@@ -465,6 +467,61 @@ class MainActivity : AppCompatActivity() {
             box, "Current state",
             when { dd == null -> "DroidDeck isn't installed."; !connected -> "Choose DroidDeck's folder to read its current settings."; else -> stateCache[g.id] ?: "Reading…" },
         )
+    }
+
+    /** Whether the installed DroidDeck has the fix a game depends on, per game id; absent = not checked yet. */
+    private val buildFix = HashMap<String, Pair<DroidDeckBuild.Fix, String?>>()
+    private var buildCheck = 0
+
+    /** Checks the installed DroidDeck build against what the games need. Needs no folder access. */
+    private fun checkBuild() {
+        val d = dd ?: return
+        val run = ++buildCheck
+        thread {
+            for (g in games) {
+                val needs = g.needsBuild ?: continue
+                val result = DroidDeckBuild.check(this, d, needs)
+                main.post { if (run == buildCheck && buildFix.put(g.id, result) != result) refreshButtons() }
+            }
+        }
+    }
+
+    private fun buildSection(box: LinearLayout, g: Game, needs: NeedsBuild) {
+        if (dd == null) return
+        val (fix, label) = buildFix[g.id] ?: (null to null)
+        val name = label ?: "This DroidDeck"
+        detailSection(box, needs.title, when (fix) {
+            null -> "Checking which DroidDeck build is installed…"
+            DroidDeckBuild.Fix.HAS -> "$name has the fix. ${needs.why}"
+            DroidDeckBuild.Fix.MISSING -> "$name doesn't have the fix. ${needs.why} Preview builds of DroidDeck have it."
+            DroidDeckBuild.Fix.UNKNOWN -> "Couldn't tell whether this DroidDeck has the fix (offline, or a test build). ${needs.why} " +
+                "The newest Preview build of DroidDeck has it."
+        })
+        if (fix == DroidDeckBuild.Fix.MISSING || fix == DroidDeckBuild.Fix.UNKNOWN) detailButtons(
+            box, filled("Get the fix in DroidDeck", R.drawable.ic_launch, "build") { openPreviewUpdate(needs) },
+        )
+    }
+
+    private fun openPreviewUpdate(needs: NeedsBuild) {
+        val d = dd ?: return
+        MaterialAlertDialogBuilder(this).setTitle("${needs.title}: update DroidDeck")
+            .setMessage(
+                "This opens DroidDeck. On its Updates page, choose Preview, then install the build it offers. " +
+                    "It installs over your current DroidDeck and keeps your games and settings.\n\n" +
+                    "Preview builds are newer and less tested than Stable. To leave Preview later, choose Stable on the same page; " +
+                    "you move over at the next Stable release.",
+            )
+            .setPositiveButton("Open DroidDeck") { _, _ ->
+                // Newer builds open their Updates page for this link. 0.8.0085 doesn't know it, but opens
+                // that page for the extra its own update notification sends.
+                val opened = listOfNotNull(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("droiddeck://update/preview")).setPackage(d.pkg),
+                    packageManager.getLaunchIntentForPackage(d.pkg)?.putExtra("droiddeck.nav", "updates"),
+                ).any { runCatching { startActivity(it) }.isSuccess }
+                if (!opened) say("Couldn't open DroidDeck. Open it yourself and go to Updates > Preview.")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /** Reads the game's current DroidDeck settings in the background for the details. */
@@ -1138,7 +1195,8 @@ class MainActivity : AppCompatActivity() {
                 installed -> "Installed"
                 else -> "Not installed"
             }
-            r.status.text = (listOf(install) + states).joinToString(" · ")
+            val needs = if (installed && buildFix[r.game.id]?.first == DroidDeckBuild.Fix.MISSING) listOf("needs a newer DroidDeck") else emptyList()
+            r.status.text = (listOf(install) + needs + states).joinToString(" · ")
         }
         if (games.any { it.id == selected }) refreshDetail()
     }
@@ -1219,6 +1277,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         dd = d
+        checkBuild()
         ddButtons.forEach { it.visibility = View.VISIBLE }
         val saved = accessPrefs.getString("tree:${d.pkg}", null)?.let(Uri::parse)
         if (saved != null && hasPersistedGrant(saved)) {

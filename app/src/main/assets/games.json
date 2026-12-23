@@ -446,6 +446,44 @@
         "description": "No UI scale setting found.",
         "manual": "No UI or text scale setting was found for Disgaea 2 PC outside the game. Valve's Steam Deck test lists its interface text as legible."
       }
+    },
+    {
+      "id": "sky",
+      "name": "Sky: Children of the Light",
+      "steamAppId": 2325290,
+      "installDir": "Sky Children of the Light",
+      "detectFiles": [
+        "Sky.exe"
+      ],
+      "summary": "Online-only, drawn with Vulkan directly. Needs a DroidDeck build that tells games the internet is available.",
+      "notes": [
+        "\"Connect to the internet to continue playing\": the likely cause is in DroidDeck, not your Wi-Fi. On some Android handhelds (first reported on one with the Thor's GPU), DroidDeck 0.8.0085 hides the network's gateway from Windows programs, and Wine then tells games there is no internet. DroidDeck fixed that on 22 December 2026.",
+        "This is a match by symptom. The fix was checked on a device with a test program, not with Sky, and nobody has reported on Sky in DroidDeck's issues yet.",
+        "Best settings alone won't fix the internet message. Get the DroidDeck build first, restart DroidDeck, then start the game.",
+        "If the message stays on a build with the fix: turn off any VPN, Private DNS or ad blocker once to rule it out, then try another Wi-Fi or a phone hotspot. If it still shows, use Share logs in DroidDeck and report it with the game's name.",
+        "Proton: Valve's Steam Deck test of this game used Proton 10. On older versions, players saw a black screen when opening chat.",
+        "The FEX settings are a careful starting point, not measured on this game. Set the frame rate and graphics in the game's own menu."
+      ],
+      "env": {},
+      "profile": {
+        "name": "Best compatibility + performance",
+        "description": "FEX Performance + TSO, the balanced choice for a 64-bit multithreaded game. The internet message is handled by the DroidDeck build, not by these settings.",
+        "fex": {
+          "FEX_TSOENABLED": "1",
+          "FEX_VECTORTSOENABLED": "0",
+          "FEX_MEMCPYSETTSOENABLED": "0",
+          "FEX_HALFBARRIERTSOENABLED": "0",
+          "FEX_X87REDUCEDPRECISION": "1",
+          "FEX_MULTIBLOCK": "1"
+        }
+      },
+      "tweaks": [],
+      "needsBuild": {
+        "title": "Internet fix",
+        "afterStable": "0.8.0085",
+        "since": 1797953317000,
+        "why": "It lets Windows games see that the network has internet, the likely cause of \"Connect to the internet to continue playing\"."
+      }
     }
   ]
 }

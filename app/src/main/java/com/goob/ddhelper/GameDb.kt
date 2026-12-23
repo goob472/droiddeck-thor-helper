@@ -63,6 +63,8 @@ data class Game(
     val detectFiles: List<String> = emptyList(),
     /** Further optional packs, each with its own button (for example a controller fix). */
     val extras: List<Pack> = emptyList(),
+    /** A DroidDeck fix this game depends on, checked against the installed build. */
+    val needsBuild: NeedsBuild? = null,
 ) {
     val settings: Pack
         get() = Pack(Pack.SETTINGS, "Best settings", profile.description, GameDb.environment(this), launchOptions, tweaks, short = "best settings")
@@ -107,6 +109,9 @@ object GameDb {
                 tweaks = tweaks(tweaks),
                 detectFiles = strList(g.optJSONArray("detectFiles")),
                 ui = ui?.let { pack(Pack.UI, it, "UI mod") },
+                needsBuild = g.optJSONObject("needsBuild")?.let {
+                    NeedsBuild(it.getString("title"), it.getString("afterStable"), it.getLong("since"), it.getString("why"))
+                },
                 extras = (g.optJSONArray("extras") ?: JSONArray()).let { a ->
                     (0 until a.length()).map { j ->
                         val p = a.getJSONObject(j)

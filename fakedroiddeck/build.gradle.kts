@@ -15,7 +15,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 1
-        versionName = "fake-for-tests"
+        versionName = "0.8.0"   // older than every fix the helper checks for
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

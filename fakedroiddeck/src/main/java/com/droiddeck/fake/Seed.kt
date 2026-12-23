@@ -49,6 +49,10 @@ object Seed {
         put("steamapps/common/Disgaea 2 PC/disgaea2.exe", "MZ fake")
         put("steamapps/common/Disgaea 2 PC/game.cfg", "old map")
 
+        // Sky: a normal, complete install.
+        manifest(2325290, "Sky Children of the Light")
+        put("steamapps/common/Sky Children of the Light/Sky.exe", "MZ fake")
+
         // HITMAN: Steam has a manifest, but the game files are incomplete (no executable).
         manifest(1659040, "HITMAN 3")
         put("steamapps/common/HITMAN 3/Launcher.exe", "MZ fake")

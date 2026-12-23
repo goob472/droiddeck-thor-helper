@@ -147,6 +147,21 @@ Forge engine, 32-bit Direct3D 9 through DXVK.
 * Resets `game.cfg` in the game folder once, in case it holds a wrong button map (revert restores it). Saves are
   not touched. The details show the current `game.cfg` and the layout Steam has selected.
 
+### Sky: Children of the Light (2325290)
+
+Online-only, Vulkan, 64-bit.
+
+* **"Connect to the internet to continue playing"**: Wine reports internet only when a network adapter has a
+  gateway. Android keeps its default route out of the table DroidDeck 0.8.0085 reads, so games can be told
+  there is none. DroidDeck fixed this in [#3213](https://github.com/Droid-Deck/DroidDeck/pull/3213),
+  [#4738](https://github.com/Droid-Deck/DroidDeck/pull/4738) and
+  [#4744](https://github.com/Droid-Deck/DroidDeck/pull/4744). That this is what stops Sky is a match by symptom, not
+  confirmed with the game.
+* The details say whether the installed DroidDeck has the fix, and open DroidDeck's Updates page when it doesn't.
+  Preview builds share the Stable version name, so the APK's checksum is looked up in DroidDeck's public build
+  catalog (`needsBuild` in `games.json`).
+* FEX: Performance + TSO.
+
 ## RAM fix (root): loading-screen kills on the AYN Thor
 
 On the Thor, Android's memory guard (lmkd) can kill DroidDeck on a loading screen while RAM still shows as
