@@ -19,7 +19,7 @@ cp app/build/outputs/apk/release/app-release.apk "$apk"
 
 # Android only installs an update signed with the same key as the installed app.
 sdk=$(sed -n 's/^sdk.dir=//p' local.properties | sed 's/\\:/:/g; s/\\\\/\//g')
-signer=$(ls -d "$sdk"/build-tools/*/lib/apksigner.jar | sort -V | tail -1)
+signer=$(ls -d "$sdk"/build-tools/*/lib/apksigner.jar | /usr/bin/sort -V | tail -1)
 want=9da0e65944a3c49b41f9f3089df36914859275b0c9d5a92d89901633367923f5
 got=$(java -jar "$signer" verify --print-certs "$apk" | sed -n 's/^.*certificate SHA-256 digest: //p' | head -1 | tr -d '\r')
 [ "$got" = "$want" ] || { echo "Wrong signing key: $got"; exit 1; }
